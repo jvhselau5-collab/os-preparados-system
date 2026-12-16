@@ -1,3 +1,18 @@
+// Cálculo em centavos, com a mesma ordenação usada no banco.
+export function calculateMeetingShares(total, attendees){
+ const cents=Math.round(Number(total)*100);
+ if(!Number.isSafeInteger(cents)||cents<0||attendees.some(r=>!Number.isInteger(r.guests)||r.guests<0||r.guests>99))throw new Error('Valor ou quantidade inválida.');
+ if(new Set(attendees.map(r=>r.member_id)).size!==attendees.length)throw new Error('Integrante repetido.');
+ const people=attendees.reduce((n,r)=>n+1+r.guests,0);
+ if(!people)return {people:0,shares:[]};
+ const unit=Math.floor(cents/people);let remainder=cents%people;
+ const shares=[...attendees].sort((a,b)=>a.member_id<b.member_id?-1:a.member_id>b.member_id?1:0).map(r=>{
+  const seats=1+r.guests,extra=Math.min(seats,remainder);remainder-=extra;
+  return {...r,seats,cents:unit*seats+extra};
+ });
+ return {people,shares};
+}
+
 export function initializeDashboard(supabase, profile){
 let active=true;
 const role=profile.role;
@@ -34,7 +49,8 @@ const conf={members:['Integrantes','Gerencie os dados e o vínculo de cada trilh
 function recordBody(){let a=records(page),e=editBtns;if(page==='members')return a.length?table(['Nome','Número','Situação','Mensalidade','Data de nascimento','Ações'],a.map(m=>[esc(m.name),esc(m.rider_number||'—'),tag(m.status,m.status==='Ativo'?'ok':'neutral'),tag(m.fee_exempt?'Isento':'Pagante',m.fee_exempt?'ok':'neutral'),date(m.birth),e(page,m.id)])):empty('Nenhum integrante encontrado','Adicione o primeiro integrante ao grupo.');
 if(page==='fees')return a.length?table(['Integrante','Referência','Vencimento','Valor','Situação','Pago em','Ações'],a.map(f=>[esc(name(f.memberId)),monthName(f.month),f.status==='Isento'?'—':date(f.due_date),money(f.amount),tag(feeState(f),f.status==='Pago'?'ok':feeState(f)==='Em atraso'?'no':'neutral'),f.paid_at?new Date(f.paid_at).toLocaleDateString('pt-BR',{timeZone:'America/Sao_Paulo'}):'—','<div class="actions">'+(f.status==='Pendente'&&writable('fees')?button('Dar baixa',"pay('"+f.id+"')",'sm'):'')+e(page,f.id)+'</div>'])):empty('Nenhuma mensalidade encontrada','Altere os filtros ou gere as mensalidades.');
 if(page==='transactions')return a.length?table(['Data','Descrição','Categoria','Tipo','Valor','Ações'],a.map(t=>[date(t.date),esc(t.title),esc(t.category||'—'),tag(t.type,t.type==='Receita'?'ok':'no'),money(t.amount),e(page,t.id)])):empty('Nenhuma movimentação','Registre as receitas ou despesas do grupo.');
-if(page==='trails'||page==='meetings')return a.length?table(['Data','Nome','Local',role==='member'?'Minha presença':'Presenças','Situação','Ações'],a.map(t=>[date(t.date),esc(t.title),esc(t.location||'—'),role==='member'?(t.attendees?.includes(profile.memberId)?'Registrada':'Não registrada'):(t.attendees?.length||0),tag(t.status,t.status==='Realizada'?'ok':'neutral'),e(page,t.id)])):empty('Nenhuma atividade cadastrada','Cadastre uma atividade para acompanhar sua organização.');
+if(page==='meetings')return meetingRows(a);
+if(page==='trails')return a.length?table(['Data','Nome','Local',role==='member'?'Minha presença':'Presenças','Situação','Ações'],a.map(t=>[date(t.date),esc(t.title),esc(t.location||'—'),role==='member'?(t.attendees?.includes(profile.memberId)?'Registrada':'Não registrada'):(t.attendees?.length||0),tag(t.status,t.status==='Realizada'?'ok':'neutral'),e(page,t.id)])):empty('Nenhuma atividade cadastrada','Cadastre uma atividade para acompanhar sua organização.');
 if(page==='checkins')return a.length?table(['Integrante','Atividade','Data','Ações'],a.map(t=>[esc(name(t.memberId)),esc(activityName(t.activity)),date(t.date),e(page,t.id)])):empty('Nenhuma presença registrada','Selecione uma atividade e um integrante.');
 if(page==='points')return a.length?table(['Integrante','Atividade','Data','Pontos','Ações'],a.map(t=>[esc(name(t.memberId)),esc(t.title),date(t.date),esc(t.value),e(page,t.id)])):empty('Nenhum lançamento manual','Registre contribuições e pontos aprovados.');
 if(page==='benefits')return a.length?table(['Integrante','Benefício','Data','Situação','Ações'],a.map(t=>[esc(name(t.memberId)),esc(t.title),date(t.date),tag(t.status,t.status==='Utilizado'?'ok':'neutral'),e(page,t.id)])):empty('Nenhum benefício registrado','Cadastre os benefícios concedidos.');
@@ -53,6 +69,32 @@ function feesPage(){
  return head(role==='admin'?'Mensalidades':'Minhas mensalidades','Resumo da referência e do integrante selecionados.',actions)+'<div class="panel">'+filters+'</div><div class="stats section-gap" style="grid-template-columns:repeat(auto-fit,minmax(min(160px,100%),1fr))">'+metric('Recebido',money(sum(paid,f=>f.amount)),'▤',paid.length+' paga(s)','green')+metric('A receber',money(sum(pending,f=>f.amount)),'◷',pending.length+' pendente(s)')+metric('Em atraso',money(sum(late,f=>f.amount)),'! ',late.length+' vencida(s)','red')+metric('Isenções',exempt.length,'◇','Sem cobrança')+'</div><div class="panel"><div class="toolrow">'+searchBox()+'<span id="fee-count" class="faint">'+filteredFees().length+' registro(s)</span></div><div id="records">'+recordBody()+'</div></div>'+(!data.settings.due_day&&role==='admin'?'<div class="notice">Defina o dia de vencimento em Configurações. Lançamentos sem vencimento não serão marcados como atrasados.</div>':'')
 }
 
+function meetingRows(a){
+ if(!a.length)return empty('Nenhuma reunião cadastrada','Cadastre uma reunião para registrar presenças e, se necessário, dividir os gastos.');
+ if(role==='member')return table(['Data','Reunião','Minha presença','Acompanhantes','Minha cota','Pagamento','Situação'],a.map(t=>{
+  const r=t.attendanceRecords.find(r=>r.memberId===profile.memberId);
+  return [date(t.date),esc(t.title),r?'Registrada':'Não registrada',r?esc(r.guest_count||0):'—',t.split_enabled&&r?money(r.share_amount):'—',t.split_enabled&&r?shareTag(r):'—',tag(t.status,t.status==='Realizada'?'ok':'neutral')];
+ }));
+ return table(['Data','Reunião','Integrantes','Pessoas','Rateio','A receber','Situação','Ações'],a.map(t=>{
+  const people=t.attendanceRecords.reduce((n,r)=>n+1+Number(r.guest_count||0),0),pending=sum(t.attendanceRecords.filter(r=>!r.share_paid_at),r=>r.share_amount);
+  return [date(t.date),esc(t.title),t.attendees.length,people,t.split_enabled?money(t.split_total):'Sem rateio',t.split_enabled?money(pending):'—',tag(t.status,t.status==='Realizada'?'ok':'neutral'),'<div class="actions">'+button(t.split_enabled?'Ver rateio':'Presenças',"openMeetingCosts('"+t.id+"')",'secondary sm')+editBtns('meetings',t.id)+'</div>'];
+ }));
+}
+function shareTag(r){return Number(r.share_amount)<=0?tag('Sem cobrança','neutral'):r.share_paid_at?tag('Pago','ok'):tag('Pendente','no')}
+function openMeetingCosts(id){
+ if(role!=='admin')return;
+ const t=data.meetings.find(m=>m.id===id);if(!t)return;
+ const rows=t.attendanceRecords.slice().sort((a,b)=>name(a.memberId).localeCompare(name(b.memberId),'pt-BR'));
+ const people=rows.reduce((n,r)=>n+1+Number(r.guest_count||0),0),paid=sum(rows.filter(r=>r.share_paid_at),r=>r.share_amount),pending=sum(rows.filter(r=>!r.share_paid_at),r=>r.share_amount);
+ $('#dialogTitle').textContent=t.split_enabled?'Rateio da reunião':'Presenças da reunião';
+ $('#form').innerHTML='<h3>'+esc(t.title)+'</h3><p class="sub">'+date(t.date)+' · '+people+' pessoa(s)</p>'+(t.split_enabled?'<div class="notice">Total: <b>'+money(t.split_total)+'</b> · Pago: <b>'+money(paid)+'</b> · A receber: <b>'+money(pending)+'</b><p class="form-help">Valores separados do caixa geral.</p></div>':'')+(rows.length?rows.map(r=>'<div class="list-row"><div><b>'+esc(name(r.memberId))+'</b><small>'+ (Number(r.guest_count||0)?'Integrante + '+r.guest_count+' acompanhante(s)':'Somente integrante')+'</small>'+(t.split_enabled?'<small>'+money(r.share_amount)+' · '+shareTag(r)+(r.share_paid_at?' · '+new Date(r.share_paid_at).toLocaleDateString('pt-BR',{timeZone:'America/Sao_Paulo'}):'')+'</small>':'')+'</div>'+(t.split_enabled&&Number(r.share_amount)>0?button(r.share_paid_at?'Desfazer baixa':'Dar baixa',"payMeetingShare('"+t.id+"','"+r.memberId+"',"+(!r.share_paid_at)+")",'sm '+(r.share_paid_at?'secondary':'')):'')+'</div>').join(''):empty('Nenhuma presença','Edite a reunião para registrar os presentes.'))+'<div class="dialog-foot"><button type="button" class="btn secondary" onclick="closeDialog()">Fechar</button></div>';
+ $('#form').onsubmit=e=>e.preventDefault();
+ if(!$('#dialog').open)$('#dialog').showModal();
+}
+async function payMeetingShare(id,memberId,paid){
+ if(role!=='admin'||!confirm(paid?'Confirma o recebimento desta cota?':'Confirma desfazer a baixa desta cota?'))return;
+ try{const {error}=await supabase.rpc('set_meeting_share_payment',{p_activity:id,p_member:memberId,p_paid:paid});ensure(error);await loadData();openMeetingCosts(id);toast(paid?'Cota recebida.':'Baixa desfeita.')}catch(e){toast(errorMessage(e))}
+}
 function activityName(id){return [...data.trails,...data.meetings].find(x=>x.id===id)?.title||'Atividade removida'}
 function birthdays(){const a=data.members.filter(x=>x.birth).sort((a,b)=>a.birth.slice(5).localeCompare(b.birth.slice(5)));return head('Aniversariantes','Veja os aniversários cadastrados dos integrantes.')+'<div class="panel">'+(a.length?table(['Integrante','Aniversário'],a.map(m=>[esc(m.name),m.birth.slice(8)+'/'+m.birth.slice(5,7)])):empty('Nenhum aniversário cadastrado','Preencha a data de nascimento no cadastro dos integrantes.'))+'</div>'}
 function reports(){return head('Relatórios','Consulte os totais ou exporte os registros.',button('Imprimir / PDF','window.print()','secondary'))+'<div class="stats">'+metric('Integrantes',data.members.length,'♙','Total cadastrado')+metric('Mensalidades pagas',money(sum(data.fees.filter(f=>f.status==='Pago'),f=>f.amount)),'▤','Total registrado')+metric('Saldo',money(amountBalance()),'◈','Caixa do grupo')+'</div><div class="panel"><div class="panel-head"><h2>Resumo dos módulos</h2></div>'+table(['Módulo','Registros'],Object.keys(conf).map(k=>[conf[k][0],data[k].length]))+'<div class="toolbar section-gap">'+button('Exportar backup JSON','downloadBackup()')+button('Exportar CSV financeiro','downloadCSV()','secondary')+'</div></div>'}
@@ -63,19 +105,54 @@ function select(label,k,opts,v='',required=true,wide=false){return '<div class="
 function memSelect(o){return select('Integrante','memberId',data.members.map(m=>[m.id,m.name]),o.memberId)}
 function showDialog(title,html,save){$('#dialogTitle').textContent=title;$('#form').innerHTML=html+'<div class="dialog-foot"><button type="button" class="btn secondary" onclick="closeDialog()">Cancelar</button><button type="submit" class="btn">Salvar</button></div>';$('#form').onsubmit=async ev=>{ev.preventDefault();const form=ev.currentTarget,submit=form.querySelector('[type=submit]');submit.disabled=true;try{await save(new FormData(form))}catch(e){toast(errorMessage(e))}finally{submit.disabled=false}};$('#dialog').showModal()}
 function closeDialog(){$('#dialog').close()}
+
+function meetingForm(o){
+ const locked=o.attendanceRecords?.some(r=>r.share_paid_at);
+ const attendees=data.members.slice().sort((a,b)=>a.name.localeCompare(b.name,'pt-BR')).map(m=>{
+  const existing=o.attendanceRecords?.find(r=>r.memberId===m.id);
+  return '<div class="meeting-attendee"><label><input type="checkbox" name="attendees" value="'+esc(m.id)+'" '+(existing?'checked':'')+' onchange="updateMeetingPreview()"><span>'+esc(m.name)+(m.rider_number?' · '+esc(m.rider_number):'')+'</span></label><div><label for="guest-'+esc(m.id)+'" class="guest-label">Acompanhantes</label><input id="guest-'+esc(m.id)+'" type="number" inputmode="numeric" name="guests_'+esc(m.id)+'" min="0" max="99" step="1" value="'+esc(existing?.guest_count||0)+'" '+(existing?'':'disabled')+' oninput="updateMeetingPreview()"></div></div>';
+ }).join('');
+ return field('Título da reunião','title','text',o.title,true,true)+field('Data','date','date',o.date||today())+field('Local','location','text',o.location,false)+select('Situação','status',['Agendada','Realizada','Cancelada'],o.status||'Agendada',true,true)+field('Pauta / ata','notes','textarea',o.notes,false,true)+'<div class="field wide"><label for="f-split_enabled">Dividir gastos?</label><select id="f-split_enabled" name="split_enabled" onchange="updateMeetingPreview()"><option value="false" '+(!o.split_enabled?'selected':'')+'>Não — somente presença</option><option value="true" '+(o.split_enabled?'selected':'')+'>Sim — ratear por pessoa</option></select></div><div class="field wide" id="meeting-total-field"><label for="f-split_total">Valor total dos gastos (R$)</label><input id="f-split_total" name="split_total" type="number" min="0.01" max="9999999999.99" step="0.01" value="'+esc(o.split_enabled?o.split_total:'')+'" oninput="updateMeetingPreview()"></div><div class="field wide"><label>Integrantes presentes</label><p class="form-help">Marque os presentes e informe quantos acompanhantes cada um levou. Zero significa somente o integrante.</p><div class="meeting-attendees">'+(attendees||'<span class="faint">Cadastre os integrantes primeiro.</span>')+'</div></div><div class="field wide" id="meeting-preview"></div>'+(locked?'<div class="field wide"><div class="notice">Há cotas pagas. Desfaça as baixas antes de alterar valores ou presenças.</div></div>':'')
+}
+function updateMeetingPreview(){
+ const form=$('#form');
+ if(!form?.querySelectorAll||!form.querySelector)return;
+ const split=form.querySelector('[name=split_enabled]')?.value==='true',totalInput=form.querySelector('[name=split_total]'),totalField=form.querySelector('#meeting-total-field'),out=form.querySelector('#meeting-preview');
+ if(!totalInput||!out)return;
+ totalField.hidden=!split;totalInput.disabled=!split;totalInput.required=split;
+ const attended=[];
+ for(const cb of form.querySelectorAll('[name=attendees]')){
+  const guest=form.querySelector('[name="guests_'+cb.value+'"]');
+  if(!guest)continue;guest.disabled=!cb.checked;
+  if(cb.checked)attended.push({member_id:cb.value,guests:Number(guest.value||0)});
+ }
+ try{
+  const total=split?Number(totalInput.value||0):0;
+  const calc=calculateMeetingShares(total,attended);
+  out.innerHTML='<div class="notice"><b>'+attended.length+' integrante(s) · '+calc.people+' pessoa(s)</b>'+(split?(total>0&&calc.people?'<p>Total: <b>'+money(total)+'</b> · Cota média: <b>'+money(total/calc.people)+'</b></p>'+calc.shares.map(r=>'<div class="meeting-preview-row"><span>'+esc(name(r.member_id))+' ('+r.seats+' pessoa(s))</span><b>'+money(r.cents/100)+'</b></div>').join(''):'<p>Informe o valor e selecione os presentes para calcular.</p>'):'<p>Reunião sem rateio.</p>')+'</div>';
+ }catch(e){out.innerHTML='<div class="notice">'+esc(e.message)+'</div>'}
+}
+
 function openForm(k,id){if(!writable(k))return;let o=data[k].find(x=>x.id===id)||{},f='';if(['fees','points','benefits','checkins'].includes(k)&&!data.members.length){toast('Cadastre um integrante primeiro.');go('members');return}
 if(k==='members')f=field('Nome','name','text',o.name,true,true)+field('Número','rider_number','text',o.rider_number,false)+select('Situação','status',['Ativo','Inativo'],o.status||'Ativo')+select('Mensalidade','fee_exempt',[['false','Pagante'],['true','Isento']],String(!!o.fee_exempt))+field('Data de nascimento','birth','date',o.birth,false);
 if(k==='fees')f=select('Integrante','memberId',data.members.map(m=>[m.id,m.name+(m.fee_exempt?' (Isento)':'')]),o.memberId)+field('Mês de referência','month','month',o.month||feeMonth||month())+field('Valor (R$)','amount','number',o.amount??data.settings.fee)+select('Situação','status',['Pendente','Pago','Isento'],o.status||'Pendente')+(!id?'<div class="field wide"><p class="form-help">Novos lançamentos para integrantes isentos serão registrados com valor zero e situação Isento.</p></div>':'');
 if(k==='transactions')f=field('Descrição','title','text',o.title,true,true)+select('Tipo','type',['Receita','Despesa'],o.type||'Receita')+field('Valor (R$)','amount','number',o.amount)+field('Data','date','date',o.date||today())+field('Categoria','category','text',o.category,false);
-if(k==='trails'||k==='meetings')f=field(k==='trails'?'Nome da trilha':'Título da reunião','title','text',o.title,true,true)+field('Data','date','date',o.date||today())+field('Local','location','text',o.location,false)+select('Situação','status',['Agendada','Realizada','Cancelada'],o.status||'Agendada',true,true)+field(k==='meetings'?'Pauta / ata':'Observações','notes','textarea',o.notes,false,true)+'<div class="field wide"><label>Integrantes presentes</label><div class="checklist">'+(data.members.length?data.members.map(m=>'<label><input type="checkbox" name="attendees" value="'+m.id+'" '+(o.attendees?.includes(m.id)?'checked':'')+'>'+esc(m.name)+'</label>').join(''):'<span class="faint">Cadastre os integrantes primeiro.</span>')+'</div></div>';
-if(k==='checkins'){let acts=[...data.trails,...data.meetings];if(!acts.length){toast('Cadastre uma trilha ou reunião primeiro.');return}f=memSelect(o)+select('Atividade','activity',acts.map(a=>[a.id,a.title+' ('+date(a.date)+')']),o.activity)+field('Data','date','date',o.date||today(),true,true)}
+if(k==='meetings')f=meetingForm(o);
+if(k==='trails')f=field(k==='trails'?'Nome da trilha':'Título da reunião','title','text',o.title,true,true)+field('Data','date','date',o.date||today())+field('Local','location','text',o.location,false)+select('Situação','status',['Agendada','Realizada','Cancelada'],o.status||'Agendada',true,true)+field(k==='meetings'?'Pauta / ata':'Observações','notes','textarea',o.notes,false,true)+'<div class="field wide"><label>Integrantes presentes</label><div class="checklist">'+(data.members.length?data.members.map(m=>'<label><input type="checkbox" name="attendees" value="'+m.id+'" '+(o.attendees?.includes(m.id)?'checked':'')+'>'+esc(m.name)+'</label>').join(''):'<span class="faint">Cadastre os integrantes primeiro.</span>')+'</div></div>';
+if(k==='checkins'){if(data.meetings.some(m=>m.id===o.activity&&m.split_enabled)){toast('Edite as presenças pela reunião com rateio.');return}let acts=[...data.trails,...data.meetings.filter(m=>!m.split_enabled)];if(!acts.length){toast('Cadastre uma trilha ou reunião primeiro.');return}f=memSelect(o)+select('Atividade','activity',acts.map(a=>[a.id,a.title+' ('+date(a.date)+')']),o.activity)+field('Data','date','date',o.date||today(),true,true)}
 if(k==='points')f=memSelect(o)+field('Pontos','value','number',o.value)+field('Motivo / atividade','title','text',o.title,true,true)+field('Data','date','date',o.date||today());
 if(k==='benefits')f=memSelect(o)+field('Benefício','title','text',o.title)+field('Data','date','date',o.date||today())+select('Situação','status',['Disponível','Utilizado','Cancelado'],o.status||'Disponível');
 if(k==='announcements')f=field('Título','title','text',o.title,true,true)+field('Data','date','date',o.date||today(),true,true)+field('Mensagem','message','textarea',o.message,true,true);
 showDialog(id?'Editar registro':conf[k][2],'<div class="form-grid">'+f+'</div>',async fd=>{
 let item={...Object.fromEntries(fd),id:id||uid()};
 if(k==='members'){item.fee_exempt=item.fee_exempt==='true';item.birth=item.birth||null;item.name=item.name.trim();item.rider_number=item.rider_number.trim()||null;if(item.rider_number!==null&&!/^[0-9]+$/.test(item.rider_number))throw new Error('Informe apenas dígitos no número.');}
-if(k==='trails'||k==='meetings'){
+if(k==='meetings'){
+ const attendees=fd.getAll('attendees').map(member_id=>({member_id,guests:Number(fd.get('guests_'+member_id)||0)}));
+ const split=item.split_enabled==='true',total=split?Number(item.split_total):0;
+ if(split&&(!attendees.length||!Number.isFinite(total)||total<=0))throw new Error('Informe o valor total e marque os presentes.');
+ calculateMeetingShares(total,attendees);
+ const {error}=await supabase.rpc('save_meeting',{p_id:item.id,p_title:item.title.trim(),p_date:item.date,p_location:item.location||null,p_status:item.status,p_notes:item.notes||null,p_split_enabled:split,p_split_total:total,p_attendees:attendees});ensure(error)
+}else if(k==='trails'){
  const {error}=await supabase.rpc('save_activity',{p_id:item.id,p_kind:k,p_title:item.title.trim(),p_date:item.date,p_location:item.location||null,p_status:item.status,p_notes:item.notes||null,p_attendees:fd.getAll('attendees')});ensure(error)
 }else{
  if(k==='fees'||k==='transactions')item.amount=Number(item.amount);
@@ -86,7 +163,7 @@ if(k==='trails'||k==='meetings'){
 }
 if(k==='fees'){feeMonth=item.month;feeStatus='';feeMember='';query='';}
 await afterMutation('Registro salvo.');
-})}
+});if(k==='meetings')updateMeetingPreview()}
 function openGenerate(){if(!writable('fees'))return;if(!data.members.some(m=>m.status==='Ativo')){toast('Cadastre integrantes ativos primeiro.');return}
 showDialog('Gerar mensalidades','<div class="form-grid">'+field('Mês de referência','month','month',feeMonth||month())+field('Valor (R$)','amount','number',data.settings.fee)+'</div><p class="form-help">Integrantes ativos sem mensalidade no mês serão incluídos. Isentos serão registrados com valor zero, sem cobrança.</p>',async fd=>{
  const {data:count,error}=await supabase.rpc('generate_fees',{p_month:fd.get('month'),p_amount:Number(fd.get('amount'))});ensure(error);feeMonth=fd.get('month');feeStatus='';feeMember='';query='';await afterMutation(count+' mensalidade(s) gerada(s).');
@@ -95,6 +172,7 @@ async function pay(id){if(!writable('fees')||!confirm('Confirma o recebimento de
  const {error}=await supabase.from('fees').update({status:'Pago'}).eq('id',id).eq('status','Pendente').select('id').single();ensure(error);await afterMutation('Mensalidade recebida.');
 }catch(e){toast(errorMessage(e))}}
 async function removeItem(k,id){if(!writable(k))return;
+if(k==='checkins'&&data.meetings.some(m=>m.split_enabled&&m.id===data.checkins.find(r=>r.id===id)?.activity)){toast('Edite as presenças pela reunião com rateio.');return}
 if(k==='members'&&(['fees','points','benefits','checkins'].some(a=>data[a].some(x=>x.memberId===id))||[...data.trails,...data.meetings].some(x=>x.attendees?.includes(id)))){toast('Integrante com histórico: altere para Inativo.');return}
 if((k==='trails'||k==='meetings')&&data.checkins.some(x=>x.activity===id)){toast('Remova os registros de presença antes de excluir a atividade.');return}
 if(!confirm('Excluir este registro? Esta ação não pode ser desfeita.'))return;
@@ -115,13 +193,13 @@ async function loadData(){
  const results=await Promise.all(tables.map(allRows));if(!active)return;
  const map=Object.fromEntries(tables.map((t,i)=>[t,results[i]]));
  data={members:map.members,fees:map.fees,transactions:map.transactions,checkins:map.attendance,points:map.points,benefits:map.benefits,announcements:map.announcements,settings:{...base.settings,...map.settings[0]}};
- for(const kind of ['trails','meetings'])data[kind]=map.activities.filter(a=>a.kind===kind).map(a=>({...a,attendees:map.attendance.filter(r=>r.activity===a.id).map(r=>r.memberId)}));
+ for(const kind of ['trails','meetings'])data[kind]=map.activities.filter(a=>a.kind===kind).map(a=>({...a,attendanceRecords:map.attendance.filter(r=>r.activity===a.id),attendees:map.attendance.filter(r=>r.activity===a.id).map(r=>r.memberId)}));
  render();
 }
 async function afterMutation(message){if($('#dialog')?.open)closeDialog();try{await loadData();toast(message)}catch(e){toast('Registro gravado, mas não foi possível recarregar. Atualize a página.');}}
 async function start(){try{await loadData()}catch(e){if(!active)return;$('#content').innerHTML='<div class="panel"><h2>Não foi possível carregar o sistema</h2><p class="sub">'+esc(errorMessage(e))+'</p><p class="sub">Confira a configuração do Supabase e execute o SQL inicial.</p><button class="btn" onclick="window.location.reload()">Tentar novamente</button></div>';}}
 const opSearch=value=>{query=value;refreshTable()};
-const globals={go,openForm,openGenerate,pay,removeItem,closeDialog,saveSettings,downloadBackup,downloadCSV,opSearch,setFeeFilter};
+const globals={go,openForm,openGenerate,pay,removeItem,closeDialog,saveSettings,downloadBackup,downloadCSV,opSearch,setFeeFilter,openMeetingCosts,payMeetingShare,updateMeetingPreview};
 Object.assign(window,globals);
 
 start();

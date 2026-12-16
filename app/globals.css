@@ -13,3 +13,14 @@
 @media(max-width:1060px){.sidebar .wordmark{gap:8px}.sidebar .mark{width:54px;height:54px;flex-basis:54px}.sidebar .brand b{font-size:15px}.sidebar .brand small{font-size:10px;letter-spacing:.6px}}
 @media(max-width:700px){.hero{min-height:112px;padding-right:94px}.top-actions .avatar{display:grid;width:34px;height:34px;flex-basis:34px}.login-card .mark{width:82px;height:82px;flex-basis:82px}.login-card .wordmark{gap:10px}.login-card .brand b{font-size:17px}.login-card .brand small{font-size:11px}}
 @media(max-width:350px){.login-card .mark{width:66px;height:66px;flex-basis:66px}.login-card .brand b{font-size:15px}.login-card .brand small{font-size:9px}.login-card .wordmark{gap:8px}.hero:after{width:54px;height:54px;right:10px}.hero{padding-right:76px}}
+
+/* Presenças e acompanhantes nas reuniões */
+.meeting-attendees{display:grid;gap:8px;max-height:280px;overflow:auto;padding:2px}
+.meeting-attendee{display:grid;grid-template-columns:minmax(0,1fr) 112px;align-items:center;gap:10px;border:1px solid var(--line);padding:10px;border-radius:9px}
+.meeting-attendee>label{display:flex;align-items:center;gap:8px;overflow-wrap:anywhere}
+.meeting-attendee input[type=checkbox]{width:17px;min-height:17px;flex-shrink:0}
+.meeting-attendee .guest-label{display:block;font-size:11px;color:var(--muted);margin-bottom:3px}
+.meeting-attendee input[type=number]{width:100%;min-height:36px;padding:6px 8px}
+.meeting-attendee input:disabled{opacity:.45}
+.meeting-preview-row{display:flex;justify-content:space-between;align-items:center;gap:8px;border-top:1px solid var(--line);padding:8px 0;overflow-wrap:anywhere;font-size:13px}
+#meeting-total-field[hidden]{display:none}
