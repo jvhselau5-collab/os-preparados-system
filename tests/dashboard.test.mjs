@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {initializeDashboard,calculateMeetingShares,calculateTrailPoints,buildPointHistory} from '../src/dashboard.mjs';
+import {initializeDashboard,calculateMeetingShares,calculateTrailPoints,buildPointHistory,buildCashLedger,summarizeCash,cashPaymentDate} from '../src/dashboard.mjs';
 const tick=()=>new Promise(r=>setTimeout(r,10));
 const member={id:'00000000-0000-4000-8000-000000000001',name:'Piloto teste',status:'Ativo',rider_number:'082',fee_exempt:true,birth:'1996-01-05',phone:'Telefone antigo oculto',notes:'Observação antiga oculta'};
 const otherMember={id:'00000000-0000-4000-8000-000000000002',name:'Outro integrante',status:'Ativo',rider_number:'07'};
@@ -439,4 +439,84 @@ test('Após salvar confirmação em trilha agendada, ranking e histórico são a
    assert.equal(fixture.points.length,0);
   }
  }finally{globalThis.FormData=NativeFormData;cleanup()}
+});
+
+const financeFixture={
+ ...tables,
+ fees:[
+   {id:'paid',memberId:member.id,month:'2026-10',amount:40,status:'Pago',paid_at:'2026-12-01T03:00:00Z'},
+   {id:'paid-before',memberId:otherMember.id,month:'2026-11',amount:40,status:'Pago',paid_at:'2026-12-01T02:59:59Z'},
+   {id:'pending-fee',memberId:otherMember.id,month:'2026-12',amount:40,status:'Pendente'},
+   {id:'exempt-fee',memberId:member.id,month:'2026-12',amount:0,status:'Isento'},
+ ],
+ transactions:[
+   {id:'opening',title:'Saldo inicial',type:'Receita',is_opening_balance:true,date:'2026-11-01',amount:500},
+   {id:'income',title:'Doação',type:'Receita',date:'2026-12-06',amount:100.01,category:'Doações'},
+   {id:'expense',title:'Material',type:'Despesa',date:'2026-12-06',amount:10.01,category:'Materiais'},
+   {id:'trail-expense',title:'Inscrição de trilha',type:'Despesa',date:'2026-12-06',amount:60,trail_registration_id:'reg-group',category:'Inscrições de trilhas'}
+ ],
+ trail_registrations:[
+   {id:'reg-personal',memberId:member.id,amount:100,payer:'Integrante',paid_at:'2026-12-06T12:00:00Z'},
+   {id:'reg-group',memberId:otherMember.id,amount:60,payer:'Grupo',paid_at:'2026-12-06T12:00:00Z'}
+ ]
+};
+test('Extrato separa saldo inicial, receitas, despesas, mensalidades e inscrições vinculadas',()=>{
+ const ledger=buildCashLedger(financeFixture);
+ assert.equal(ledger.length,6);
+ assert.equal(cashPaymentDate('2026-12-01T02:59:59Z'),'2026-11-30');
+ assert.equal(cashPaymentDate('2026-12-01T03:00:00Z'),'2026-12-01');
+ const all=summarizeCash(ledger),dec=summarizeCash(ledger,'2026-12'),nov=summarizeCash(ledger,'2026-11');
+ assert.deepEqual([all.opening,all.income,all.expense,all.closing],[50000,18001,7001,61000]);
+ assert.deepEqual([dec.previous,dec.opening,dec.income,dec.expense,dec.closing],[54000,0,14001,7001,61000]);
+ assert.deepEqual([nov.previous,nov.opening,nov.income,nov.expense,nov.closing],[0,50000,4000,0,54000]);
+ assert.equal(summarizeCash(ledger,'2026').closing,61000);
+ assert.equal(summarizeCash(ledger,'2027-01').previous,61000);
+ assert.deepEqual(Object.fromEntries(dec.categories)['Inscrições de trilhas'],{income:0,expense:6000});
+ assert.equal(all.categories.some(([k])=>k==='Saldo inicial'),false);
+});
+test('Movimento sem data permanece no histórico, sem inventar data de recebimento',()=>{
+ const ledger=buildCashLedger({fees:[{id:'legacy',month:'2025-01',status:'Pago',amount:40}]});
+ assert.equal(ledger[0].date,'');
+ assert.equal(summarizeCash(ledger).closing,4000);
+ assert.equal(summarizeCash(ledger,'2025-01').closing,0);
+ assert.equal(summarizeCash(ledger,'2025-01').undated,1);
+});
+test('Financeiro filtra extrato por período e origem sem alterar o fechamento',async()=>{
+ const {nodes,cleanup}=bootstrap('admin',financeFixture);await tick();
+ window.go('transactions');
+ const content=()=>nodes['#content'].innerHTML;
+ assert.match(content(),/610,00/);
+ assert.match(content(),/Fechamento do período/);
+ window.setCashFilter('year','2026');
+ window.setCashFilter('month','12');
+ assert.match(content(),/540,00/);
+ assert.match(content(),/140,01/);
+ assert.match(content(),/70,01/);
+ assert.match(content(),/610,00/);
+ assert.match(content(),/Inscrição vinculada/);
+ window.setCashFilter('source','fee');
+ assert.doesNotMatch(content(),/Inscrição vinculada/);
+ assert.match(content(),/610,00/);
+ window.openForm('transactions','opening');
+ assert.match(nodes['#form'].innerHTML,/Valor existente/);
+ assert.match(nodes['#form'].innerHTML,/não está registrado/);
+ await window.removeItem('transactions','opening');
+ assert.match(nodes['#toast'].textContent,/Saldo inicial/);
+ cleanup();
+});
+test('Saldo inicial usa RPC dedicada e não expõe ação ao integrante',async()=>{
+ const {nodes,cleanup,rpcCalls}=bootstrap('admin',financeFixture);await tick();
+ window.openCashOpening();
+ const orig=globalThis.FormData;
+ globalThis.FormData=class{get(k){return {opening_amount:'650.50',opening_date:'2026-11-01'}[k]}};
+ try{
+   const submit={disabled:false};
+   await nodes['#form'].onsubmit({preventDefault(){},currentTarget:{querySelector(){return submit}}});
+   assert.deepEqual(rpcCalls.at(-1),{name:'save_cash_opening',args:{p_amount:650.5,p_date:'2026-11-01'}});
+ }finally{globalThis.FormData=orig;cleanup()}
+ const memberSession=bootstrap('member',financeFixture);await tick();
+ window.openCashOpening();window.cashCurrentMonth();window.go('transactions');
+ assert.doesNotMatch(memberSession.nodes['#content'].innerHTML,/Saldo inicial|Fechamento do período/);
+ assert.equal(memberSession.rpcCalls.length,0);
+ memberSession.cleanup();
 });

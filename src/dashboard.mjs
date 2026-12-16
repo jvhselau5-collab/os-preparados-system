@@ -41,14 +41,57 @@ export function buildPointHistory({trails=[],meetings=[],points=[],settings={}})
  return history.sort((a,b)=>String(b.date||'').localeCompare(String(a.date||''))||String(a.id).localeCompare(String(b.id)));
 }
 
+/* Extrato em regime de caixa: somente movimentos recebidos/pagos. */
+export function cashPaymentDate(value){
+  if(!value)return '';
+  const d=new Date(value);
+  if(!Number.isFinite(d.getTime()))return '';
+  const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(d);
+  const get=k=>parts.find(p=>p.type===k)?.value;
+  return get('year')+'-'+get('month')+'-'+get('day');
+}
+const cashCents=v=>Math.round(Number(v||0)*100);
+export function buildCashLedger({transactions=[],fees=[],members=[]}){
+  const memberNames=new Map(members.map(m=>[m.id,m.name]));
+  const rows=transactions.map(t=>({
+    id:t.id,date:t.date||'',title:t.title||'Movimentação',category:t.category||'Sem categoria',
+    type:t.is_opening_balance?'Saldo inicial':t.type,
+    source:t.is_opening_balance?'opening':t.trail_registration_id?'trail':'manual',
+    cents:cashCents(t.amount)
+  }));
+  for(const f of fees)if(f.status==='Pago'&&cashCents(f.amount)>0)rows.push({
+    id:f.id,date:cashPaymentDate(f.paid_at),title:'Mensalidade - '+(memberNames.get(f.memberId)||'Integrante removido')+' ('+f.month+')',
+    category:'Mensalidades',type:'Receita',source:'fee',cents:cashCents(f.amount)
+  });
+  return rows.sort((a,b)=>b.date.localeCompare(a.date)||String(a.id).localeCompare(String(b.id)));
+}
+export function summarizeCash(ledger,period=''){
+  // Período vazio = histórico total; YYYY = ano; YYYY-MM = mês.
+  const rows=ledger.filter(r=>!period||r.date.startsWith(period));
+  const prior=period?ledger.filter(r=>r.date&&r.date<period):[];
+  const signed=r=>r.type==='Despesa'?-r.cents:r.cents;
+  const total=(rs,fn)=>rs.reduce((s,r)=>s+fn(r),0);
+  const opening=total(rows.filter(r=>r.type==='Saldo inicial'),r=>r.cents);
+  const income=total(rows.filter(r=>r.type==='Receita'),r=>r.cents);
+  const expense=total(rows.filter(r=>r.type==='Despesa'),r=>r.cents);
+  const previous=total(prior,signed);
+  const categories=Object.entries(rows.filter(r=>r.type!=='Saldo inicial').reduce((acc,r)=>{
+    const item=acc[r.category]||(acc[r.category]={income:0,expense:0});
+    if(r.type==='Receita')item.income+=r.cents;
+    if(r.type==='Despesa')item.expense+=r.cents;
+    return acc;
+  },Object.create(null))).sort(([a],[b])=>a.localeCompare(b));
+  return {rows,opening,income,expense,previous,closing:previous+opening+income-expense,categories,undated:ledger.filter(r=>!r.date).length};
+}
+
 export function initializeDashboard(supabase, profile){
 let active=true;
 const role=profile.role;
 const writable=k=>role==='admin';
-const $=s=>document.querySelector(s), uid=()=>crypto.randomUUID(), today=()=>{const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')}, month=()=>today().slice(0,7);
+const $=s=>document.querySelector(s), uid=()=>crypto.randomUUID(), today=()=>cashPaymentDate(new Date()), month=()=>today().slice(0,7);
 const base={members:[],fees:[],transactions:[],trails:[],meetings:[],points:[],benefits:[],announcements:[],checkins:[],trailRegistrations:[],settings:{fee:40,due_day:'',name:'Trilheiros Os Preparados',meetingPoints:''}};
 let data=structuredClone(base);
-const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));const money=v=>Number(v||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});const date=v=>v?v.split('-').reverse().join('/'):'—';const name=id=>data.members.find(m=>m.id===id)?.name||'Integrante removido';const sum=(arr,fn)=>arr.reduce((a,b)=>a+Number(fn(b)||0),0);const monthName=m=>{if(!m)return '—';return m.slice(5)+'/'+m.slice(0,4)};let page='dashboard',query='',feeMonth=month(),feeStatus='',feeMember='',selectedMemberId=null;
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));const money=v=>Number(v||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});const date=v=>v?v.split('-').reverse().join('/'):'—';const name=id=>data.members.find(m=>m.id===id)?.name||'Integrante removido';const sum=(arr,fn)=>arr.reduce((a,b)=>a+Number(fn(b)||0),0);const monthName=m=>{if(!m)return '—';return m.slice(5)+'/'+m.slice(0,4)};let page='dashboard',query='',feeMonth=month(),feeStatus='',feeMember='',selectedMemberId=null,cashYear='',cashMonth='',cashSource='',cashType='',cashCategory='';
 const allPages=[['PRINCIPAL',[['dashboard','▥','Visão geral'],['members','♙','Integrantes'],['fees','▤','Mensalidades'],['transactions','◈','Financeiro']]],['ATIVIDADES',[['trails','▲','Trilhas'],['meetings','▦','Reuniões'],['checkins','▧','Check-in'],['points','★','Pontuação e ranking'],['benefits','◇','Benefícios']]],['GRUPO',[['announcements','◉','Comunicados'],['birthdays','♧','Aniversariantes'],['reports','▣','Relatórios'],['settings','⚙','Configurações']]]];
 const allowed=role==='admin'?null:['dashboard','members','fees','trails','meetings','checkins','points','benefits','announcements'];
 const pages=allowed?allPages.map(([g,items])=>[g,items.filter(([id])=>allowed.includes(id))]).filter(x=>x[1].length):allPages;
@@ -65,25 +108,89 @@ function table(headers,rows){return '<div class="table-wrap"><table><thead><tr>'
 function editBtns(k,id){if(!writable(k))return '';return '<div class="actions">'+button('Editar',"openForm('"+k+"','"+id+"')",'secondary sm')+button('Excluir',"removeItem('"+k+"','"+id+"')",'danger sm')+'</div>'}
 function records(k){if(k==='fees')return filteredFees();return (k==='points'?buildPointHistory(data):data[k]).filter(x=>!query||JSON.stringify(x).toLowerCase().includes(query.toLowerCase())||name(x.memberId).toLowerCase().includes(query.toLowerCase()))}
 function searchBox(){return '<input class="search" aria-label="Buscar registros" placeholder="Buscar registros..." value="'+esc(query)+'" oninput="opSearch(this.value)">'}
-function refreshTable(){const list=$('#records');if(list)list.innerHTML=recordBody();if(page==='fees'&&$('#fee-count'))$('#fee-count').textContent=filteredFees().length+' registro(s)';if(page==='points'&&$('#points-count'))$('#points-count').textContent=records('points').length+' registro(s)'}
-function amountBalance(){return sum(data.fees.filter(f=>f.status==='Pago'),f=>f.amount)+sum(data.transactions.filter(t=>t.type==='Receita'),t=>t.amount)-sum(data.transactions.filter(t=>t.type==='Despesa'),t=>t.amount)}
+function refreshTable(){const list=$('#records');if(list)list.innerHTML=recordBody();if(page==='transactions'&&$('#cash-count'))$('#cash-count').textContent=filteredCashRows().length+' registro(s)';if(page==='fees'&&$('#fee-count'))$('#fee-count').textContent=filteredFees().length+' registro(s)';if(page==='points'&&$('#points-count'))$('#points-count').textContent=records('points').length+' registro(s)'}
+function amountBalance(){return summarizeCash(buildCashLedger(data)).closing/100}
+const cashSourceLabels={manual:'Manual',fee:'Mensalidade',trail:'Inscrição paga pelo grupo',opening:'Saldo inicial'};
+function cashPeriod(){return cashYear+(cashYear&&cashMonth?'-'+cashMonth:'')}
+function cashSummary(){return summarizeCash(buildCashLedger(data),cashPeriod())}
+function cashPeriodLabel(){return cashYear?(cashMonth?monthName(cashPeriod()):cashYear):'Todos os períodos'}
+function filteredCashRows(){
+ const q=query.trim().toLowerCase();
+ return cashSummary().rows.filter(r=>(!cashSource||r.source===cashSource)&&(!cashType||r.type===cashType)&&(!cashCategory||r.category===cashCategory)&&(!q||[r.title,r.category,r.type,cashSourceLabels[r.source],r.date,date(r.date)].join(' ').toLowerCase().includes(q)));
+}
+function cashRows(){
+ const rows=filteredCashRows();
+ return rows.length?table(['Data','Descrição','Categoria','Origem','Tipo','Valor','Ações'],rows.map(r=>[
+   date(r.date),esc(r.title),esc(r.category),esc(cashSourceLabels[r.source]),tag(r.type,r.type==='Receita'?'ok':r.type==='Despesa'?'no':'neutral'),
+   money(r.cents/100),r.source==='manual'?editBtns('transactions',r.id):r.source==='opening'?button('Alterar','openCashOpening()','secondary sm'):r.source==='trail'?tag('Inscrição vinculada','neutral'):tag('Baixa da mensalidade','neutral')
+ ])):empty('Nenhuma movimentação encontrada','Altere os filtros ou registre uma movimentação.');
+}
+function cashFilter(label,k,value,options,disabled=false){
+ return '<div class="field"><label for="cash-'+k+'">'+label+'</label><select id="cash-'+k+'" onchange="setCashFilter(\''+k+'\',this.value)" '+(disabled?'disabled':'')+'>'+options.map(([v,t])=>'<option value="'+esc(v)+'" '+(v===value?'selected':'')+'>'+esc(t)+'</option>').join('')+'</select></div>';
+}
+function setCashFilter(k,v){
+ if(role!=='admin')return;
+ if(k==='year'){cashYear=v;if(!v)cashMonth=''}
+ else if(k==='month')cashMonth=cashYear?v:'';
+ else if(k==='source')cashSource=v;
+ else if(k==='type')cashType=v;
+ else if(k==='category')cashCategory=v;
+ if(k==='year'||k==='month'){cashCategory='';}
+ render();
+}
+function cashCurrentMonth(){if(role!=='admin')return;cashYear=month().slice(0,4);cashMonth=month().slice(5);cashCategory='';render()}
+function cashAllPeriods(){if(role!=='admin')return;cashYear='';cashMonth='';cashCategory='';render()}
+function cashPage(){
+ const ledger=buildCashLedger(data),s=cashSummary(),period=cashPeriodLabel();
+ const years=[...new Set([today().slice(0,4),cashYear,...ledger.map(r=>r.date.slice(0,4))].filter(Boolean))].sort().reverse();
+ const months=Array.from({length:12},(_,i)=>[String(i+1).padStart(2,'0'),new Intl.DateTimeFormat('pt-BR',{month:'long',timeZone:'UTC'}).format(new Date(Date.UTC(2020,i,1)))]);
+ const categories=[...new Set(s.rows.map(r=>r.category))].sort((a,b)=>a.localeCompare(b));
+ const opening=data.transactions.find(t=>t.is_opening_balance);
+ return head('Financeiro','Acompanhe o caixa geral do grupo.',button('Saldo inicial','openCashOpening()','secondary')+button('+ Nova movimentação',"openForm('transactions')"))+
+ '<div class="panel cash-panel"><div class="panel-head"><h2>Fechamento do período</h2><span class="faint">'+esc(period)+'</span></div><div class="cash-period-controls no-print"><div class="cash-filters">'+cashFilter('Ano','year',cashYear,[['','Todos os anos'],...years.map(y=>[y,y])])+cashFilter('Mês','month',cashMonth,[['','Todos os meses'],...months],!cashYear)+'</div><div class="actions">'+button('Mês atual','cashCurrentMonth()','secondary sm')+button('Todo o histórico','cashAllPeriods()','secondary sm')+'</div></div>'+
+ '<div class="stats cash-stats">'+metric('Saldo anterior',money(s.previous/100),'◈','Antes do período')+metric('Saldo inicial no período',money(s.opening/100),'◈',opening?'Referência: '+date(opening.date):'Não configurado')+metric('Receitas',money(s.income/100),'+','Inclui mensalidades recebidas','green')+metric('Despesas',money(s.expense/100),'−','Inclui inscrições pagas pelo grupo','red')+metric('Saldo final',money(s.closing/100),'◈','Fechamento calculado',s.closing<0?'red':'green')+'</div>'+
+ (s.undated?'<p class="form-help cash-warning">'+s.undated+' movimentação(ões) sem data. Aparecem somente no histórico total; corrija a data na origem para incluí-las no fechamento de um mês ou ano.</p>':'')+
+ '<div class="actions no-print">'+button('CSV do período','downloadCSV()','secondary')+button('Imprimir / PDF','printCash()','secondary')+'</div></div>'+
+ '<div class="panel cash-panel"><div class="panel-head"><h2>Extrato do caixa</h2></div><p class="form-help">Mensalidades entram pela data do pagamento. Rateios de reuniões e inscrições pagas pelo próprio integrante ficam fora do caixa.</p>'+
+ '<div class="cash-filters no-print">'+cashFilter('Origem','source',cashSource,[['','Todas'],...Object.entries(cashSourceLabels)])+cashFilter('Tipo','type',cashType,[['','Todos'],...['Receita','Despesa','Saldo inicial'].map(t=>[t,t])])+cashFilter('Categoria','category',cashCategory,[['','Todas'],...categories.map(c=>[c,c])])+'</div>'+
+ '<div class="toolrow">'+searchBox()+'<span id="cash-count" class="faint">'+filteredCashRows().length+' registro(s)</span></div><div id="records">'+cashRows()+'</div></div>'+
+ '<div class="panel cash-panel"><div class="panel-head"><h2>Resumo por categoria</h2></div>'+(s.categories.length?table(['Categoria','Receitas','Despesas'],s.categories.map(([c,v])=>[esc(c),money(v.income/100),money(v.expense/100)])):empty('Sem receitas ou despesas no período','O saldo inicial não é contabilizado como receita.'))+'</div>';
+}
+function openCashOpening(){
+ if(role!=='admin')return;
+ const o=data.transactions.find(t=>t.is_opening_balance);
+ showDialog('Saldo inicial do caixa','<div class="form-grid">'+field('Valor existente (R$)','opening_amount','number',o?.amount??0)+field('Data de referência','opening_date','date',o?.date||today())+'<div class="field wide"><p class="form-help">Informe apenas o dinheiro que já existia no caixa e que não está registrado em outras movimentações. A data determina quando esse saldo entra no extrato. Salve com valor zero para remover o saldo inicial.</p></div></div>',async fd=>{
+   const amount=Number(fd.get('opening_amount')),date=String(fd.get('opening_date')||'');
+   if(!Number.isFinite(amount)||amount<0||amount>9999999999.99||Math.abs(amount*100-Math.round(amount*100))>0.0001||(!date&&amount>0))throw new Error('Informe um saldo e uma data válidos.');
+   const {error}=await supabase.rpc('save_cash_opening',{p_amount:amount,p_date:date||null});ensure(error);
+   await afterMutation('Saldo inicial atualizado.');
+ });
+}
+function printCash(){
+ if(role!=='admin')return;
+ // O fechamento exporta o período inteiro, não somente o resultado da busca.
+ const old=[query,cashSource,cashType,cashCategory];
+ query=cashSource=cashType=cashCategory='';render();
+ try{window.print()}finally{[query,cashSource,cashType,cashCategory]=old;render()}
+}
+
 function rank(){const history=buildPointHistory(data),totals=new Map();for(const p of history)totals.set(p.memberId,(totals.get(p.memberId)||0)+Number(p.value||0));return data.members.map(m=>({name:m.name,id:m.id,points:totals.get(m.id)||0})).sort((a,b)=>b.points-a.points||a.name.localeCompare(b.name))}
 function memberDashboard(){
 const m=data.members[0], paid=data.fees.filter(f=>f.status==='Pago'), pending=data.fees.filter(f=>f.status==='Pendente'), r=rank()[0];
 return head('Minha área','Consulte seus dados, mensalidades e participações.')+'<div class="hero"><div><div class="mini">TRILHEIROS · SÃO JOÃO DO SUL/SC</div><h2>Bem-vindo, '+esc(m?.name||profile.display_name)+'!</h2><p>Acompanhe sua participação no grupo.</p></div></div><div class="stats">'+metric('Minhas mensalidades pagas',money(sum(paid,f=>f.amount)),'▤','Total registrado')+metric('Minhas pendências',money(sum(pending,f=>f.amount)),'◷',pending.length+' mensalidade(s)')+metric('Meus pontos',r?.points||0,'★','Participações registradas')+metric('Minhas trilhas',data.trails.filter(t=>calculateTrailPoints(t,profile.memberId)===TRAIL_PRESENT_POINTS).length,'▲','Presenças confirmadas')+metric('Minhas reuniões',data.meetings.filter(t=>t.status==='Realizada'&&t.attendees.includes(profile.memberId)).length,'▦','Reuniões realizadas')+metric('Benefícios disponíveis',data.benefits.filter(b=>b.status==='Disponível').length,'◇','No seu cadastro')+'</div><div class="panel"><div class="panel-head"><h2>Comunicados</h2>'+button('Ver todos',"go('announcements')",'link')+'</div>'+(data.announcements.length?data.announcements.slice().sort((a,b)=>b.date.localeCompare(a.date)).slice(0,5).map(t=>'<div class="list-row"><div><b>'+esc(t.title)+'</b><small>'+date(t.date)+'</small><p class="member-records">'+esc(t.message)+'</p></div></div>').join(''):empty('Nenhum comunicado','Os avisos do grupo aparecerão aqui.'))+'</div>'}
-function dashboard(){if(role==='member')return memberDashboard();const pending=data.fees.filter(f=>f.status==='Pendente'),paid=data.fees.filter(f=>f.status==='Pago'&&String(f.paid_at||'').slice(0,7)===month()),future=[...data.trails.map(a=>({...a,kind:'Trilha'})),...data.meetings.map(a=>({...a,kind:'Reunião'}))].filter(a=>a.date>=today()&&a.status==='Agendada').sort((a,b)=>a.date.localeCompare(b.date));return head('Visão geral','Acompanhe a gestão e as atividades do grupo.',button('+ Novo integrante',"openForm('members')"))+
-'<div class="hero"><div><div class="mini">TRILHEIROS · SÃO JOÃO DO SUL/SC</div><h2>Bem-vindo, Os Preparados!</h2><p>Seu grupo, organizado em um só lugar.</p></div></div><div class="stats">'+metric('Integrantes ativos',data.members.filter(m=>m.status==='Ativo').length,'♙','Cadastrados no grupo')+metric('Saldo do caixa',money(amountBalance()),'◈','Receitas menos despesas',amountBalance()<0?'red':'green')+metric('Mensalidades recebidas',money(sum(paid,f=>f.amount)),'▤','No mês atual')+metric('Mensalidades pendentes',pending.length,'◷',money(sum(pending,f=>f.amount))+' a receber')+metric('Trilhas realizadas',data.trails.filter(t=>t.status==='Realizada').length,'▲','No histórico do grupo')+metric('Próximas atividades',future.length,'▦','Trilhas e reuniões')+'</div><div class="two"><div class="panel"><div class="panel-head"><h2>Próximas atividades</h2>'+button('Ver trilhas',"go('trails')",'link')+'</div>'+(future.length?future.slice(0,5).map(a=>'<div class="list-row"><div class="calendar-item"><div class="cal-date">'+esc(a.date.slice(-2))+'<small>'+esc(a.date.slice(5,7))+'</small></div><div><b>'+esc(a.title)+'</b><small>'+esc(a.kind)+' · '+esc(a.location||'Local não definido')+'</small></div></div></div>').join(''):empty('Nenhuma atividade agendada','Cadastre uma trilha ou reunião.'))+'</div><div class="panel"><div class="panel-head"><h2>Acesso rápido</h2></div><div class="quick-grid">'+[['♙','Cadastrar integrante','members'],['▤','Lançar mensalidade','fees'],['◈','Nova movimentação','transactions'],['▲','Cadastrar trilha','trails'],['▦','Nova reunião','meetings'],['◉','Novo comunicado','announcements']].map(([ic,t,k])=>'<button class="quick" onclick="openForm(\''+k+'\')"><span>'+ic+'</span>'+t+'</button>').join('')+'</div></div></div>'}
+function dashboard(){if(role==='member')return memberDashboard();const pending=data.fees.filter(f=>f.status==='Pendente'),paid=data.fees.filter(f=>f.status==='Pago'&&cashPaymentDate(f.paid_at).slice(0,7)===month()),future=[...data.trails.map(a=>({...a,kind:'Trilha'})),...data.meetings.map(a=>({...a,kind:'Reunião'}))].filter(a=>a.date>=today()&&a.status==='Agendada').sort((a,b)=>a.date.localeCompare(b.date));return head('Visão geral','Acompanhe a gestão e as atividades do grupo.',button('+ Novo integrante',"openForm('members')"))+
+'<div class="hero"><div><div class="mini">TRILHEIROS · SÃO JOÃO DO SUL/SC</div><h2>Bem-vindo, Os Preparados!</h2><p>Seu grupo, organizado em um só lugar.</p></div></div><div class="stats">'+metric('Integrantes ativos',data.members.filter(m=>m.status==='Ativo').length,'♙','Cadastrados no grupo')+metric('Saldo do caixa',money(amountBalance()),'◈','Saldo inicial + entradas − saídas',amountBalance()<0?'red':'green')+metric('Mensalidades recebidas',money(sum(paid,f=>f.amount)),'▤','No mês atual')+metric('Mensalidades pendentes',pending.length,'◷',money(sum(pending,f=>f.amount))+' a receber')+metric('Trilhas realizadas',data.trails.filter(t=>t.status==='Realizada').length,'▲','No histórico do grupo')+metric('Próximas atividades',future.length,'▦','Trilhas e reuniões')+'</div><div class="two"><div class="panel"><div class="panel-head"><h2>Próximas atividades</h2>'+button('Ver trilhas',"go('trails')",'link')+'</div>'+(future.length?future.slice(0,5).map(a=>'<div class="list-row"><div class="calendar-item"><div class="cal-date">'+esc(a.date.slice(-2))+'<small>'+esc(a.date.slice(5,7))+'</small></div><div><b>'+esc(a.title)+'</b><small>'+esc(a.kind)+' · '+esc(a.location||'Local não definido')+'</small></div></div></div>').join(''):empty('Nenhuma atividade agendada','Cadastre uma trilha ou reunião.'))+'</div><div class="panel"><div class="panel-head"><h2>Acesso rápido</h2></div><div class="quick-grid">'+[['♙','Cadastrar integrante','members'],['▤','Lançar mensalidade','fees'],['◈','Nova movimentação','transactions'],['▲','Cadastrar trilha','trails'],['▦','Nova reunião','meetings'],['◉','Novo comunicado','announcements']].map(([ic,t,k])=>'<button class="quick" onclick="openForm(\''+k+'\')"><span>'+ic+'</span>'+t+'</button>').join('')+'</div></div></div>'}
 const conf={members:['Integrantes','Gerencie os dados e o vínculo de cada trilheiro.','Novo integrante'],fees:['Mensalidades','Controle cobranças, pagamentos e pendências.','Lançar mensalidade'],transactions:['Financeiro','Acompanhe entradas, saídas e saldo do grupo.','Nova movimentação'],trails:['Trilhas','Organize eventos, inscrições e presenças.','Nova trilha'],meetings:['Reuniões','Cadastre encontros, pautas e presenças.','Nova reunião'],checkins:['Check-in','Registre presenças em atividades.','Registrar presença'],points:['Pontuação e ranking','Acompanhe as confirmações e os pontos de cada integrante.','Lançar pontos manuais'],benefits:['Benefícios','Controle os benefícios e premiações dos integrantes.','Novo benefício'],announcements:['Comunicados','Centralize avisos internos do grupo.','Novo comunicado']};
 function recordBody(){let a=records(page),e=editBtns;if(page==='members')return a.length?table(['Nome','Número','Situação','Mensalidade','Data de nascimento','Ações'],a.map(m=>[button(esc(m.name)+ '<small>Ver ficha</small>',"openMemberSheet('"+m.id+"')",'member-sheet-link'),esc(m.rider_number||'—'),tag(m.status,m.status==='Ativo'?'ok':'neutral'),tag(m.fee_exempt?'Isento':'Pagante',m.fee_exempt?'ok':'neutral'),date(m.birth),e(page,m.id)])):empty('Nenhum integrante encontrado','Adicione o primeiro integrante ao grupo.');
 if(page==='fees')return a.length?table(['Integrante','Referência','Vencimento','Valor','Situação','Pago em','Ações'],a.map(f=>[esc(name(f.memberId)),monthName(f.month),f.status==='Isento'?'—':date(f.due_date),money(f.amount),tag(feeState(f),f.status==='Pago'?'ok':feeState(f)==='Em atraso'?'no':'neutral'),f.paid_at?new Date(f.paid_at).toLocaleDateString('pt-BR',{timeZone:'America/Sao_Paulo'}):'—','<div class="actions">'+(f.status==='Pendente'&&writable('fees')?button('Dar baixa',"pay('"+f.id+"')",'sm'):'')+e(page,f.id)+'</div>'])):empty('Nenhuma mensalidade encontrada','Altere os filtros ou gere as mensalidades.');
-if(page==='transactions')return a.length?table(['Data','Descrição','Categoria','Tipo','Valor','Ações'],a.map(t=>[date(t.date),esc(t.title),esc(t.category||'—'),tag(t.type,t.type==='Receita'?'ok':'no'),money(t.amount),t.trail_registration_id?tag('Inscrição vinculada','neutral'):e(page,t.id)])):empty('Nenhuma movimentação','Registre as receitas ou despesas do grupo.');
+if(page==='transactions')return cashRows();
 if(page==='meetings')return meetingRows(a);
 if(page==='trails')return trailRows(a);
 if(page==='checkins')return a.length?table(['Integrante','Atividade','Data','Ações'],a.map(t=>[esc(name(t.memberId)),esc(activityName(t.activity)),date(t.date),e(page,t.id)])):empty('Nenhuma presença registrada','Selecione uma atividade e um integrante.');
 if(page==='points')return a.length?table(['Integrante','Atividade','Data da atividade / lançamento','Origem','Pontos','Ações'],a.map(t=>[esc(name(t.memberId)),esc(t.title),date(t.date),tag(t.source==='manual'?'Manual':'Automático',t.source==='manual'?'neutral':'ok')+'<small class="point-reason">'+esc(t.reason)+'</small>','<b>+'+esc(t.value)+'</b>',t.source==='manual'?e(page,t.id):'<span class="faint">Vinculado à atividade</span>'])):empty('Nenhum lançamento de pontos','Confirme inscrições ou presenças nas trilhas para lançar pontos automaticamente.');
 if(page==='benefits')return a.length?table(['Integrante','Benefício','Data','Situação','Ações'],a.map(t=>[esc(name(t.memberId)),esc(t.title),date(t.date),tag(t.status,t.status==='Utilizado'?'ok':'neutral'),e(page,t.id)])):empty('Nenhum benefício registrado','Cadastre os benefícios concedidos.');
 if(page==='announcements')return a.length?a.map(t=>'<div class="list-row"><div><b>'+esc(t.title)+'</b><small>'+date(t.date)+'</small><p style="white-space:pre-wrap;color:#c4c4c4;font-size:14px">'+esc(t.message)+'</p></div>'+e(page,t.id)+'</div>').join(''):empty('Nenhum comunicado','Adicione os avisos destinados ao grupo.')}
-function section(){let [t,s,b]=conf[page];if(role==='member'&&page==='members'){t='Meu cadastro';s='Consulte os dados registrados pela diretoria.'}if(role==='member'&&page==='fees'){t='Minhas mensalidades';s='Consulte seus pagamentos e pendências.'}if(role==='member'&&page==='points'){t='Minha pontuação';s='Veja seus pontos registrados.'}let top='';if(page==='fees'){top='<div class="stats">'+metric('Recebido',money(sum(data.fees.filter(f=>f.status==='Pago'),f=>f.amount)),'▤','Total das mensalidades')+metric('A receber',money(sum(data.fees.filter(f=>f.status==='Pendente'),f=>f.amount)),'◷','Pendentes')+metric('Isenções',data.fees.filter(f=>f.status==='Isento').length,'◇','Mensalidades isentas')+'</div>'}if(page==='transactions'){top='<div class="stats">'+metric('Receitas',money(sum(data.transactions.filter(t=>t.type==='Receita'),t=>t.amount)+sum(data.fees.filter(f=>f.status==='Pago'),f=>f.amount)),'+','Inclui mensalidades pagas','green')+metric('Despesas',money(sum(data.transactions.filter(t=>t.type==='Despesa'),t=>t.amount)),'−','Total registrado','red')+metric('Saldo',money(amountBalance()),'◈','Receitas menos despesas')+'</div>'}if(page==='points'){const r=rank();top='<div class="panel" style="margin-bottom:20px"><div class="panel-head"><h2>Ranking geral</h2></div><p class="form-help">'+trailRuleText+'</p>'+(r.length?(role==='member'?table(['Integrante','Meus pontos'],r.map(m=>[esc(m.name),m.points])):table(['Posição','Integrante','Pontos'],r.map((m,i)=>['#'+(i+1),esc(m.name),m.points]))):empty('Ranking indisponível','Cadastre integrantes para começar.'))+'</div>'}return head(t,s,writable(page)?button('+ '+b,"openForm('"+page+"')")+(page==='fees'?button('Gerar mês',"openGenerate()",'secondary'):''):'')+top+'<div class="panel">'+(page==='points'?'<div class="panel-head"><h2>Histórico de pontos</h2></div>':'')+'<div class="toolrow">'+searchBox()+'<span '+(page==='points'?'id="points-count" ':'')+'class="faint">'+(page==='points'?records('points').length:data[page].length)+' registro(s)</span></div><div id="records">'+recordBody()+'</div></div>'+(page==='checkins'?'<div class="notice">A presença é registrada pela diretoria. O check-in por QR Code ainda não está habilitado.</div>':'')}
+function section(){let [t,s,b]=conf[page];if(role==='member'&&page==='members'){t='Meu cadastro';s='Consulte os dados registrados pela diretoria.'}if(role==='member'&&page==='fees'){t='Minhas mensalidades';s='Consulte seus pagamentos e pendências.'}if(role==='member'&&page==='points'){t='Minha pontuação';s='Veja seus pontos registrados.'}let top='';if(page==='fees'){top='<div class="stats">'+metric('Recebido',money(sum(data.fees.filter(f=>f.status==='Pago'),f=>f.amount)),'▤','Total das mensalidades')+metric('A receber',money(sum(data.fees.filter(f=>f.status==='Pendente'),f=>f.amount)),'◷','Pendentes')+metric('Isenções',data.fees.filter(f=>f.status==='Isento').length,'◇','Mensalidades isentas')+'</div>'}if(page==='points'){const r=rank();top='<div class="panel" style="margin-bottom:20px"><div class="panel-head"><h2>Ranking geral</h2></div><p class="form-help">'+trailRuleText+'</p>'+(r.length?(role==='member'?table(['Integrante','Meus pontos'],r.map(m=>[esc(m.name),m.points])):table(['Posição','Integrante','Pontos'],r.map((m,i)=>['#'+(i+1),esc(m.name),m.points]))):empty('Ranking indisponível','Cadastre integrantes para começar.'))+'</div>'}return head(t,s,writable(page)?button('+ '+b,"openForm('"+page+"')")+(page==='fees'?button('Gerar mês',"openGenerate()",'secondary'):''):'')+top+'<div class="panel">'+(page==='points'?'<div class="panel-head"><h2>Histórico de pontos</h2></div>':'')+'<div class="toolrow">'+searchBox()+'<span '+(page==='points'?'id="points-count" ':'')+'class="faint">'+(page==='points'?records('points').length:data[page].length)+' registro(s)</span></div><div id="records">'+recordBody()+'</div></div>'+(page==='checkins'?'<div class="notice">A presença é registrada pela diretoria. O check-in por QR Code ainda não está habilitado.</div>':'')}
 
 
 // Ficha individual: consulta dos registros existentes, sem criar cobranças.
@@ -233,9 +340,9 @@ async function payMeetingShare(id,memberId,paid){
 }
 function activityName(id){return [...data.trails,...data.meetings].find(x=>x.id===id)?.title||'Atividade removida'}
 function birthdays(){const a=data.members.filter(x=>x.birth).sort((a,b)=>a.birth.slice(5).localeCompare(b.birth.slice(5)));return head('Aniversariantes','Veja os aniversários cadastrados dos integrantes.')+'<div class="panel">'+(a.length?table(['Integrante','Aniversário'],a.map(m=>[esc(m.name),m.birth.slice(8)+'/'+m.birth.slice(5,7)])):empty('Nenhum aniversário cadastrado','Preencha a data de nascimento no cadastro dos integrantes.'))+'</div>'}
-function reports(){return head('Relatórios','Consulte os totais ou exporte os registros.',button('Imprimir / PDF','window.print()','secondary'))+'<div class="stats">'+metric('Integrantes',data.members.length,'♙','Total cadastrado')+metric('Mensalidades pagas',money(sum(data.fees.filter(f=>f.status==='Pago'),f=>f.amount)),'▤','Total registrado')+metric('Saldo',money(amountBalance()),'◈','Caixa do grupo')+'</div><div class="panel"><div class="panel-head"><h2>Resumo dos módulos</h2></div>'+table(['Módulo','Registros'],Object.keys(conf).map(k=>[conf[k][0],k==='points'?buildPointHistory(data).length:data[k].length]))+'<div class="toolbar section-gap">'+button('Exportar backup JSON','downloadBackup()')+button('Exportar CSV financeiro','downloadCSV()','secondary')+'</div></div>'}
+function reports(){return head('Relatórios','Consulte os totais ou exporte os registros.',button('Imprimir / PDF','window.print()','secondary'))+'<div class="stats">'+metric('Integrantes',data.members.length,'♙','Total cadastrado')+metric('Mensalidades pagas',money(sum(data.fees.filter(f=>f.status==='Pago'),f=>f.amount)),'▤','Total registrado')+metric('Saldo',money(amountBalance()),'◈','Caixa do grupo')+'</div><div class="panel"><div class="panel-head"><h2>Resumo dos módulos</h2></div>'+table(['Módulo','Registros'],Object.keys(conf).map(k=>[conf[k][0],k==='points'?buildPointHistory(data).length:k==='transactions'?buildCashLedger(data).length:data[k].length]))+'<div class="toolbar section-gap">'+button('Exportar backup JSON','downloadBackup()')+button('Exportar CSV financeiro','downloadCSV()','secondary')+'</div></div>'}
 function settings(){return head('Configurações','Personalize as regras conforme as decisões da diretoria.')+'<div class="panel"><div class="panel-head"><h2>Regras do grupo</h2></div><form onsubmit="saveSettings(event)"><div class="form-grid">'+field('Nome do grupo','name','text',data.settings.name,true,true)+field('Valor padrão da mensalidade (R$)','fee','number',data.settings.fee,false)+field('Dia de vencimento (1 a 31)','due_day','number',data.settings.due_day,false)+field('Pontos por reunião','meetingPoints','number',data.settings.meetingPoints,false)+'</div><p class="form-help">O vencimento vale para novos lançamentos; em meses mais curtos, usa o último dia. Campos sem valor ficam desativados. '+trailRuleText+' O crédito aparece ao salvar a confirmação, mesmo que a trilha ainda esteja agendada. Não há benefício automático por quantidade de trilhas.</p><button class="btn" type="submit">Salvar configurações</button></form></div><div class="notice">Dados sincronizados com o Supabase. A criação e liberação de contas é feita pelo responsável técnico no painel Supabase. Check-in por QR Code ainda não implementado.</div>'}
-function render(){if(!active||!$('#content'))return;nav();$('#content').innerHTML=page==='dashboard'?dashboard():page==='birthdays'?birthdays():page==='reports'?reports():page==='settings'?settings():page==='fees'?feesPage():page==='members'&&selectedMemberId?memberSheet():section()}
+function render(){if(!active||!$('#content'))return;nav();$('#content').innerHTML=page==='dashboard'?dashboard():page==='birthdays'?birthdays():page==='reports'?reports():page==='settings'?settings():page==='fees'?feesPage():page==='transactions'?cashPage():page==='members'&&selectedMemberId?memberSheet():section()}
 function field(label,k,type,v='',required=true,wide=false){return '<div class="field '+(wide?'wide':'')+'"><label for="f-'+k+'">'+label+'</label>'+(type==='textarea'?'<textarea id="f-'+k+'" name="'+k+'" '+(required?'required':'')+'>'+esc(v)+'</textarea>':'<input id="f-'+k+'" name="'+k+'" type="'+type+'" value="'+esc(v)+'" '+(required?'required':'')+(k==='rider_number'?' inputmode="numeric" pattern="[0-9]+"':'')+(type==='number'?(k==='due_day'?' min="1" max="31" step="1"':k==='freeAfter'?' min="1" step="1"':k==='amount'&&page==='transactions'?' min="0.01" step="0.01"':' min="0" step="0.01"'):'')+'/>')+'</div>'}
 function select(label,k,opts,v='',required=true,wide=false){return '<div class="field '+(wide?'wide':'')+'"><label for="f-'+k+'">'+label+'</label><select id="f-'+k+'" name="'+k+'" '+(required?'required':'')+'><option value="">Selecione</option>'+opts.map(o=>{let [id,txt]=Array.isArray(o)?o:[o,o];return '<option value="'+esc(id)+'" '+(String(id)===String(v)?'selected':'')+'>'+esc(txt)+'</option>'}).join('')+'</select></div>'}
 function memSelect(o){return select('Integrante','memberId',data.members.map(m=>[m.id,m.name]),o.memberId)}
@@ -272,6 +379,7 @@ function updateMeetingPreview(){
 function openForm(k,id){if(!writable(k))return;let o=data[k].find(x=>x.id===id)||{},f='';if(['fees','points','benefits','checkins'].includes(k)&&!data.members.length){toast('Cadastre um integrante primeiro.');go('members');return}
 if(k==='members')f=field('Nome','name','text',o.name,true,true)+field('Número','rider_number','text',o.rider_number,false)+select('Situação','status',['Ativo','Inativo'],o.status||'Ativo')+select('Mensalidade','fee_exempt',[['false','Pagante'],['true','Isento']],String(!!o.fee_exempt))+field('Data de nascimento','birth','date',o.birth,false);
 if(k==='fees')f=select('Integrante','memberId',data.members.map(m=>[m.id,m.name+(m.fee_exempt?' (Isento)':'')]),o.memberId)+field('Mês de referência','month','month',o.month||feeMonth||month())+field('Valor (R$)','amount','number',o.amount??data.settings.fee)+select('Situação','status',['Pendente','Pago','Isento'],o.status||'Pendente')+(!id?'<div class="field wide"><p class="form-help">Novos lançamentos para integrantes isentos serão registrados com valor zero e situação Isento.</p></div>':'');
+if(k==='transactions'&&o.is_opening_balance){openCashOpening();return}
 if(k==='transactions'&&o.trail_registration_id){toast('Edite o pagamento na inscrição da trilha.');return}
 if(k==='transactions')f=field('Descrição','title','text',o.title,true,true)+select('Tipo','type',['Receita','Despesa'],o.type||'Receita')+field('Valor (R$)','amount','number',o.amount)+field('Data','date','date',o.date||today())+field('Categoria','category','text',o.category,false);
 if(k==='meetings')f=meetingForm(o);
@@ -318,6 +426,7 @@ async function pay(id){if(!writable('fees')||!confirm('Confirma o recebimento de
  const {error}=await supabase.from('fees').update({status:'Pago'}).eq('id',id).eq('status','Pendente').select('id').single();ensure(error);await afterMutation('Mensalidade recebida.');
 }catch(e){toast(errorMessage(e))}}
 async function removeItem(k,id){if(!writable(k))return;
+if(k==='transactions'&&data.transactions.some(t=>t.id===id&&t.is_opening_balance)){toast('Altere o saldo inicial pelo botão Saldo inicial.');return}
 if(k==='transactions'&&data.transactions.some(t=>t.id===id&&t.trail_registration_id)){toast('Desfaça ou corrija o pagamento pela trilha.');return}
 if(k==='checkins'&&data.meetings.some(m=>m.split_enabled&&m.id===data.checkins.find(r=>r.id===id)?.activity)){toast('Edite as presenças pela reunião com rateio.');return}
 if(k==='members'&&(['fees','points','benefits','checkins','trailRegistrations'].some(a=>data[a].some(x=>x.memberId===id))||[...data.trails,...data.meetings].some(x=>x.attendees?.includes(id)))){toast('Integrante com histórico: altere para Inativo.');return}
@@ -330,7 +439,19 @@ try{let values=Object.fromEntries(new FormData(f));for(let k of ['fee','due_day'
 
 function dl(text,type,filename){const a=document.createElement('a'),u=URL.createObjectURL(new Blob([text],{type}));a.href=u;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(u),2000)}
 function downloadBackup(){if(role==='member')return;dl(JSON.stringify(data,null,2),'application/json','os-preparados-backup.json')}
-function downloadCSV(){if(role==='member')return;const q=v=>'"'+String(v??'').replace(/"/g,'""').replace(/^[=+@-]/,"'$&")+'"';let rows=[['Data/Referência','Descrição','Tipo','Valor'],...data.transactions.map(t=>[t.date,t.title,t.type,t.amount]),...data.fees.filter(f=>f.status==='Pago').map(f=>[f.month,'Mensalidade - '+name(f.memberId),'Receita',f.amount])];dl('\uFEFF'+rows.map(r=>r.map(q).join(';')).join('\n'),'text/csv;charset=utf-8','os-preparados-financeiro.csv')}
+function downloadCSV(){
+ if(role!=='admin')return;
+ const period=page==='transactions'?cashPeriod():'',s=summarizeCash(buildCashLedger(data),period);
+ const q=v=>'"'+String(v??'').replace(/"/g,'""').replace(/^[\s]*[=+@-]/,"'$&")+'"';
+ const value=c=>(c/100).toFixed(2).replace('.',',');
+ const rows=[['Os Preparados - Fechamento',period||'Histórico total'],
+ ['Saldo anterior',value(s.previous)],['Saldo inicial no período',value(s.opening)],
+ ['Receitas',value(s.income)],['Despesas',value(s.expense)],['Saldo final',value(s.closing)],
+ ['Movimentações sem data no histórico',s.undated],[],
+ ['Data','Descrição','Categoria','Origem','Tipo','Valor'],
+ ...s.rows.map(r=>[r.date,r.title,r.category,cashSourceLabels[r.source],r.type,value(r.cents)])];
+ dl('\uFEFF'+rows.map(r=>r.map(q).join(';')).join('\n'),'text/csv;charset=utf-8','os-preparados-financeiro-'+(period||'completo')+'.csv');
+}
 
 function tableName(k){return k==='trails'||k==='meetings'?'activities':k==='checkins'?'attendance':k}
 function ensure(error){if(error)throw error}
@@ -347,7 +468,7 @@ async function loadData(){
 async function afterMutation(message){if($('#dialog')?.open)closeDialog();try{await loadData();toast(message)}catch(e){toast('Registro gravado, mas não foi possível recarregar. Atualize a página.');}}
 async function start(){try{await loadData()}catch(e){if(!active)return;$('#content').innerHTML='<div class="panel"><h2>Não foi possível carregar o sistema</h2><p class="sub">'+esc(errorMessage(e))+'</p><p class="sub">Confira a configuração do Supabase e se as migrações foram aplicadas. Não execute o SQL inicial em um banco existente.</p><button class="btn" onclick="window.location.reload()">Tentar novamente</button></div>';}}
 const opSearch=value=>{query=value;refreshTable()};
-const globals={go,openForm,openGenerate,pay,removeItem,closeDialog,saveSettings,downloadBackup,downloadCSV,opSearch,setFeeFilter,openMeetingCosts,payMeetingShare,updateMeetingPreview,openMemberSheet,updateTrailSelection,openTrailRegistrations,editTrailRegistrations};
+const globals={go,openForm,openGenerate,pay,removeItem,closeDialog,saveSettings,downloadBackup,downloadCSV,opSearch,setFeeFilter,openMeetingCosts,payMeetingShare,updateMeetingPreview,openMemberSheet,updateTrailSelection,openTrailRegistrations,editTrailRegistrations,openCashOpening,setCashFilter,cashCurrentMonth,cashAllPeriods,printCash};
 Object.assign(window,globals);
 
 start();

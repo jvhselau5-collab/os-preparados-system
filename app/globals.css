@@ -56,3 +56,14 @@
 .trail-attendees{max-height:420px}
 @media(max-width:460px){.trail-payment-fields{grid-template-columns:1fr}}
 .point-reason{display:block;margin-top:5px;font-size:11px;color:var(--muted);white-space:normal}
+
+/* Financeiro: extrato único e fechamento por período. */
+.cash-panel{margin-bottom:20px}
+.cash-period-controls{display:flex;justify-content:space-between;align-items:end;flex-wrap:wrap;gap:14px;margin-bottom:16px}
+.cash-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(165px,100%),1fr));gap:12px;margin:12px 0 16px}
+.cash-period-controls .cash-filters{flex:1;min-width:min(330px,100%);margin:0}
+.cash-stats{grid-template-columns:repeat(auto-fit,minmax(min(155px,100%),1fr));margin-bottom:14px}
+.cash-stats .metric{min-width:0}
+.cash-stats .metric strong{font-size:clamp(18px,2vw,24px);overflow-wrap:anywhere;white-space:normal}
+.cash-warning{padding:10px 12px;border-radius:8px;border:1px solid #704921;color:#e9ba8a;margin-bottom:14px}
+@media print{.no-print{display:none!important}.cash-panel{break-inside:auto;overflow:visible}.cash-panel .table-wrap{overflow:visible}.cash-panel table{font-size:10px;min-width:0;width:100%}.cash-panel .metric-label,.cash-panel .metric small,.cash-panel .form-help,.cash-panel .faint{color:#333!important}.cash-panel .tag{color:#111;border:0;background:transparent}.cash-panel .green,.cash-panel .red{color:#111!important}.cash-stats{grid-template-columns:repeat(3,1fr)}.cash-stats .metric strong{font-size:16px}.cash-panel tr{break-inside:avoid}.cash-panel thead{display:table-header-group}}
