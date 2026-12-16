@@ -1,3 +1,4 @@
+import {getDevicePush,activateDevicePush,deactivateDevicePush,testDevicePush} from './push-client.mjs';
 // Cálculo em centavos, com a mesma ordenação usada no banco.
 export function calculateMeetingShares(total, attendees){
  const cents=Math.round(Number(total)*100);
@@ -148,13 +149,13 @@ const writable=k=>role==='admin';
 const $=s=>document.querySelector(s), uid=()=>crypto.randomUUID(), today=()=>cashPaymentDate(new Date()), month=()=>today().slice(0,7);
 const base={members:[],fees:[],transactions:[],trails:[],meetings:[],points:[],benefits:[],announcements:[],checkins:[],trailRegistrations:[],settings:{fee:40,due_day:'',name:'Trilheiros Os Preparados',meetingPoints:''}};
 let data=structuredClone(base);
-const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));const money=v=>Number(v||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});const date=v=>v?v.split('-').reverse().join('/'):'—';const name=id=>data.members.find(m=>m.id===id)?.name||'Integrante removido';const sum=(arr,fn)=>arr.reduce((a,b)=>a+Number(fn(b)||0),0);const monthName=m=>{if(!m)return '—';return m.slice(5)+'/'+m.slice(0,4)};let page='dashboard',query='',feeMonth=month(),feeStatus='',feeMember='',selectedMemberId=null,cashYear='',cashMonth='',cashSource='',cashType='',cashCategory='';
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));const money=v=>Number(v||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});const date=v=>v?v.split('-').reverse().join('/'):'—';const name=id=>data.members.find(m=>m.id===id)?.name||'Integrante removido';const sum=(arr,fn)=>arr.reduce((a,b)=>a+Number(fn(b)||0),0);const monthName=m=>{if(!m)return '—';return m.slice(5)+'/'+m.slice(0,4)};let page=new URLSearchParams(window.location?.search||"").get('open')==='notifications'?'notifications':'dashboard',query='',feeMonth=month(),feeStatus='',feeMember='',selectedMemberId=null,cashYear='',cashMonth='',cashSource='',cashType='',cashCategory='';
 const allPages=[['PRINCIPAL',[['dashboard','▥','Visão geral'],['notifications','◉','Notificações'],['members','♙','Integrantes'],['fees','▤','Mensalidades'],['transactions','◈','Financeiro']]],['ATIVIDADES',[['trails','▲','Trilhas'],['meetings','▦','Reuniões'],['checkins','▧','Check-in'],['points','★','Pontuação e ranking'],['benefits','◇','Benefícios']]],['GRUPO',[['announcements','◉','Comunicados'],['birthdays','♧','Aniversariantes'],['reports','▣','Relatórios'],['settings','⚙','Configurações'],['users','♙','Administração de usuários'],['account','◉','Minha conta']]]];
 const allowed=role==='admin'?null:['dashboard','notifications','members','fees','trails','meetings','checkins','points','benefits','announcements','account'];
 const pages=allowed?allPages.map(([g,items])=>[g,items.filter(([id])=>allowed.includes(id))]).filter(x=>x[1].length):allPages;
 function titleOf(p){return pages.flatMap(x=>x[1]).find(x=>x[0]===p)?.[2]||p}
 function nav(){ $('#nav').innerHTML=pages.map(([group,items])=>'<div class="nav-title">'+group+'</div><div class="nav">'+items.map(([id,ic,t])=>'<button class="'+(page===id?'active':'')+'" onclick="go(\''+id+'\')"><span class="ic">'+ic+'</span>'+t+(id==='notifications'?'<span class="notice-nav-count" id="notice-nav-count" hidden></span>':'')+'</button>').join('')+'</div>').join('');$('#crumb').textContent=titleOf(page)}
-function go(p){if(allowed&&!allowed.includes(p))return;page=p;selectedMemberId=null;query='';$('#side').classList.remove('open');render();if(p==='users')void refreshUsers();if(p==='notifications')void refreshNotifications();window.scrollTo(0,0)}
+function go(p){if(allowed&&!allowed.includes(p))return;page=p;selectedMemberId=null;query='';$('#side').classList.remove('open');render();if(p==='users')void refreshUsers();if(p==='notifications'){void refreshNotifications();void refreshDevicePush();}window.scrollTo(0,0)}
 function toast(s){const el=$('#toast');if(!active||!el)return;el.textContent=s;el.hidden=false;clearTimeout(window.tt);window.tt=setTimeout(()=>el.hidden=true,2600)}
 function head(t,sub,actions=''){return '<div class="heading"><div><h1>'+t+'</h1><p class="sub">'+sub+'</p></div><div class="actions">'+actions+'</div></div>'}
 function button(t,action,cls=''){return '<button class="btn '+cls+'" onclick="'+action+'">'+t+'</button>'}
@@ -233,6 +234,34 @@ function printCash(){
 
 let noticeSource={members:[],fees:[],activities:[],announcements:[],events:[]},noticeReads=new Set(),noticeReady=false,noticeSyncError='',noticeLoading=false,noticeBusy=false,noticeEpoch=0,noticeFilter='all',noticeType='',noticeEventsReady=false;
 let renderedNotices=[];
+let pushState=null,pushBusy=false,pushMessage='';
+function pushPanel(){
+ const state=pushState;
+ let status=state?.install?'No iPhone, abra no Safari, toque em Compartilhar → Adicionar à Tela de Início. Abra pelo novo ícone.':state?.denied?'Permissão bloqueada. Libere em Ajustes → Notificações → Os Preparados.':state&&!state.supported?'Este navegador não oferece notificações push.':state?.enabled?'Ativadas neste aparelho.':'Ative para receber avisos na tela bloqueada, mesmo com o aplicativo fechado.';
+ let actions=state?.supported&&!state.install&&!state.denied?(state.enabled?button('Testar neste aparelho','manageDevicePush(\'test\')','secondary')+button('Desativar','manageDevicePush(\'disable\')','secondary'):button('Ativar notificações','manageDevicePush(\'enable\')')):'';
+ if(pushBusy)actions='<span class="faint">Aguarde…</span>';
+ return '<div class="panel push-panel"><div><h2>Notificações no celular</h2><p class="sub">'+esc(status)+'</p>'+(pushMessage?'<p role="status" class="form-help">'+esc(pushMessage)+'</p>':'')+'</div><div class="actions">'+actions+'</div></div>';
+}
+async function refreshDevicePush(){
+ if(!active||pushBusy)return;
+ try{const result=await getDevicePush(supabase);if(!active||pushBusy)return;pushState=result}
+ catch(e){if(!active||pushBusy)return;pushMessage=errorMessage(e);pushState={supported:true,enabled:false}}
+ if(page==='notifications')render();
+}
+async function manageDevicePush(action){
+ if(pushBusy||!active)return;
+ pushBusy=true;pushMessage='';
+ try{
+  // Invoca o pedido de permissão durante o clique, antes do primeiro await.
+  const task=action==='enable'?activateDevicePush(supabase):action==='disable'?deactivateDevicePush(supabase):testDevicePush(supabase);
+  if(page==='notifications')render();
+  await task;if(!active)return;
+  if(action==='enable'){pushState={supported:true,enabled:true};pushMessage='Ativado! Use Testar neste aparelho ou envie um teste pelo computador.'}
+  else if(action==='disable'){pushState={supported:true,enabled:false};pushMessage='Notificações desligadas neste aparelho.'}
+  else pushMessage='Teste aceito pelo serviço de push. Confira a notificação neste aparelho.';
+ }catch(e){if(active)pushMessage=errorMessage(e)}
+ finally{pushBusy=false;if(active&&page==='notifications')render()}
+}
 const noticeTypes={fees:'Mensalidades',trails:'Trilhas',meetings:'Reuniões',birthdays:'Aniversários',announcements:'Comunicados',points:'Pontuação',benefits:'Benefícios',transactions:'Financeiro',test:'Testes'};
 const noticeIcons={fees:'▤',trails:'▲',meetings:'▦',birthdays:'♧',announcements:'◉',points:'★',benefits:'◇',transactions:'◈',test:'✓'};
 function currentNotices(){return buildNotifications(noticeSource,profile,today())}
@@ -254,7 +283,7 @@ function notificationsPage(){
  renderedNotices=all;
  const selectFilter=(label,key,value,opts)=>'<div class="field"><label for="notification-'+key+'">'+label+'</label><select id="notification-'+key+'" onchange="setNoticeFilter(\''+key+'\',this.value)">'+opts.map(([v,t])=>'<option value="'+esc(v)+'" '+(v===value?'selected':'')+'>'+esc(t)+'</option>').join('')+'</select></div>';
  const actions=(role==='admin'&&noticeEventsReady?button('Enviar teste','openNotificationTest()','secondary'):'')+button('Atualizar','refreshNotifications()','secondary')+(noticeReady&&unread.length?button('Marcar todas como lidas','markAllNotices()'):'');
- return head('Notificações','Confira os lembretes e comunicados do grupo.',actions)+
+ return head('Notificações','Confira os lembretes e comunicados do grupo.',actions)+pushPanel()+
  '<div class="stats notice-stats">'+metric('Não lidas',unread.length,'◉','Avisos atuais')+metric('Avisos atuais',all.length,'◇','Lembretes e comunicados')+'</div>'+
  (noticeSyncError?'<div class="notice notice-notification-error">'+esc(noticeSyncError)+'</div>':'')+
  '<div class="panel"><div class="panel-head"><h2>Central de avisos</h2><span class="faint">'+(noticeLoading?'Atualizando…':rows.length+' aviso(s)')+'</span></div>'+
@@ -265,7 +294,7 @@ function notificationsPage(){
   const i=all.findIndex(r=>r.key===n.key);
   return '<article class="notification-row '+(!read?'notification-unread':'')+'"><span class="notification-icon">'+noticeIcons[n.type]+'</span><div class="notification-text"><div class="notification-meta">'+esc(noticeTypes[n.type])+' · '+date(n.date)+(n.event?' · Lançamento':'')+(read?'':' · Não lida')+'</div><b>'+esc(n.title)+'</b><p>'+esc(n.message)+'</p></div><div class="actions">'+(n.type==='test'?'':button('Ver',"openNotice("+i+")",'secondary sm'))+(!read&&noticeReady?button('Marcar como lida',"markNotice("+i+")",'link sm'):'')+'</div></article>';
  }).join('')+'</div>':empty('Nenhum aviso encontrado',noticeLoading?'Aguarde a atualização.':'Você não possui avisos para estes filtros.'))+'</div>'+
- '<p class="form-help">Novos lançamentos e testes aparecem nesta central por 30 dias, além dos lembretes: vencimentos e atividades até 7 dias, aniversários até 7 dias e comunicados dos últimos 30 dias. Mensalidades em atraso permanecem até a baixa. Não há envio por WhatsApp, e-mail ou notificação fora do aplicativo.</p>';
+ '<p class="form-help">Novos lançamentos e testes aparecem nesta central por 30 dias, além dos lembretes: vencimentos e atividades até 7 dias, aniversários até 7 dias e comunicados dos últimos 30 dias. Mensalidades em atraso permanecem até a baixa. Notificações no celular dependem da ativação individual e da configuração Web Push. Não há envio por WhatsApp ou e-mail.</p>';
 }
 async function readMarkers(){
  const keys=new Set();
@@ -296,7 +325,7 @@ function openNotificationTest(){
   const memberId=recipient==='self'?null:recipient;
   const {error}=await supabase.rpc('send_test_notification',{p_member_id:memberId});ensure(error);
   closeDialog();noticeFilter='all';noticeType='';
-  await loadData();toast('Notificação de teste enviada.');
+  await loadData();toast('Teste registrado. Confira a central e os aparelhos com push ativado.');
  });
 }
 async function refreshNotifications(){
@@ -763,14 +792,15 @@ async function loadData(){
 async function afterMutation(message){if($('#dialog')?.open)closeDialog();try{await loadData();toast(message)}catch(e){toast('Registro gravado, mas não foi possível recarregar. Atualize a página.');}}
 async function start(){try{await loadData()}catch(e){if(!active)return;$('#content').innerHTML='<div class="panel"><h2>Não foi possível carregar o sistema</h2><p class="sub">'+esc(errorMessage(e))+'</p><p class="sub">Confira a configuração do Supabase e se as migrações foram aplicadas. Não execute o SQL inicial em um banco existente.</p><button class="btn" onclick="window.location.reload()">Tentar novamente</button></div>';}}
 const opSearch=value=>{query=value;refreshTable()};
-const globals={go,openForm,openGenerate,pay,removeItem,closeDialog,saveSettings,downloadBackup,downloadCSV,opSearch,setFeeFilter,openMeetingCosts,payMeetingShare,updateMeetingPreview,openMemberSheet,updateTrailSelection,openTrailRegistrations,editTrailRegistrations,openCashOpening,setCashFilter,cashCurrentMonth,cashAllPeriods,printCash,refreshUsers,setUserFilter,openUserCreate,setUserAccess,resetUserPassword,copyUserPassword,openMyPassword,refreshNotifications,setNoticeFilter,markNotice,markAllNotices,openNotice,openNotificationTest};
+const globals={go,openForm,openGenerate,pay,removeItem,closeDialog,saveSettings,downloadBackup,downloadCSV,opSearch,setFeeFilter,openMeetingCosts,payMeetingShare,updateMeetingPreview,openMemberSheet,updateTrailSelection,openTrailRegistrations,editTrailRegistrations,openCashOpening,setCashFilter,cashCurrentMonth,cashAllPeriods,printCash,refreshUsers,setUserFilter,openUserCreate,setUserAccess,resetUserPassword,copyUserPassword,openMyPassword,refreshNotifications,setNoticeFilter,markNotice,markAllNotices,openNotice,openNotificationTest,manageDevicePush};
 Object.assign(window,globals);
 const dialog=$('#dialog');
 const onDialogClosed=()=>{if(!dialog?.open){clearUserCredentials();const form=$('#form');if(form?.innerHTML.includes('current-password')){form.innerHTML='';form.onsubmit=null}}};
 dialog?.addEventListener?.('close',onDialogClosed);
 
 start();
-const onNoticeFocus=()=>{if(active&&document.visibilityState!=='hidden')void refreshNotifications()};
+if(page==='notifications')void refreshDevicePush();
+const onNoticeFocus=()=>{if(active&&document.visibilityState!=='hidden'){void refreshNotifications();if(page==='notifications')void refreshDevicePush()}};
 window.addEventListener?.('focus',onNoticeFocus);
 const noticeTimer=window.setInterval?.(onNoticeFocus,60000);
 let noticeChannel=null,realtimeTimer=null;

@@ -6,8 +6,9 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "check": "node --check src/dashboard.mjs && node --check src/server/admin-users.mjs",
-    "test": "node --test tests/*.test.mjs"
+    "check": "node --check src/dashboard.mjs && node --check src/server/admin-users.mjs && node --check src/server/push.mjs && node --check src/push-client.mjs && node --check public/sw.js",
+    "test": "node --test tests/*.test.mjs",
+    "push:keys": "node scripts/push-keys.mjs"
   },
   "engines": {
     "node": ">=20.9.0"
@@ -16,6 +17,7 @@
     "@supabase/supabase-js": "^2.78.0",
     "next": "^16.0.0",
     "react": "^19.2.0",
-    "react-dom": "^19.2.0"
+    "react-dom": "^19.2.0",
+    "web-push": "^4.0.0"
   }
 }

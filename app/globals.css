@@ -95,3 +95,9 @@
 .notification-text p{margin:6px 0 0;white-space:pre-wrap;color:var(--muted);font-size:14px}
 .notification-row .actions{flex-shrink:0}
 @media(max-width:680px){.notification-row{flex-wrap:wrap;align-items:flex-start}.notification-row .actions{width:100%;justify-content:flex-end}.notification-row .notification-text{flex-basis:calc(100% - 55px)}.notice-bell{min-width:34px;min-height:34px}}
+
+.push-panel{display:flex;align-items:center;justify-content:space-between;gap:20px;margin-bottom:20px}
+.push-panel h2{margin:0 0 6px}
+.push-panel .sub{margin:0}
+.push-panel .actions{flex-shrink:0;flex-wrap:wrap}
+@media(max-width:760px){.push-panel{align-items:stretch;flex-direction:column;gap:12px}.push-panel .actions{justify-content:flex-start}}

@@ -14,7 +14,7 @@ Next.js (App Router), React, Supabase Auth/PostgreSQL e Row Level Security (RLS)
 - Pontuação automática ao salvar a inscrição/presença: 60 pontos ao integrante com presença confirmada, ou 40 ao inscrito sem presença (independentemente do responsável pelo pagamento), inclusive em trilhas agendadas. Não acumula 60 + 40. Trilhas canceladas ou sem inscrição/presença não pontuam. O extrato de pontos, ranking e ficha usam as confirmações salvas como fonte única; editar uma confirmação atualiza o crédito correspondente sem duplicação. A data do crédito automático exibida é a data da atividade. Os pontos de reuniões realizadas permanecem configuráveis; os lançamentos manuais são independentes. A regra atual recalcula o histórico.
 - Geração mensal sem duplicação por integrante e referência.
 - Exportação CSV, JSON e impressão/PDF pelo navegador.
-- Notificações: central com contador de não lidas, filtros e leitura sincronizada por conta. Lembretes de mensalidades a vencer até 7 dias, atrasadas e pendentes sem vencimento definido; trilhas/reuniões agendadas e aniversários nos próximos 7 dias; comunicados dos últimos 30 dias. Atualiza com o sistema aberto, ao recuperar foco e após alterações. Administradores veem cobranças e aniversários de todos; integrantes veem seus próprios dados, atividades e comunicados gerais. Aniversários de 29/02 são lembrados em 28/02 nos anos não bissextos. Não há entrega por WhatsApp, e-mail ou push.
+- Notificações: central com contador de não lidas, filtros e leitura sincronizada por conta. Lembretes de mensalidades a vencer até 7 dias, atrasadas e pendentes sem vencimento definido; trilhas/reuniões agendadas e aniversários nos próximos 7 dias; comunicados dos últimos 30 dias. Atualiza com o sistema aberto, ao recuperar foco e após alterações. Administradores veem cobranças e aniversários de todos; integrantes veem seus próprios dados, atividades e comunicados gerais. Aniversários de 29/02 são lembrados em 28/02 nos anos não bissextos. Sem envio por WhatsApp ou e-mail; Web Push pode ser ativado por aparelho após a configuração da migração 14.
 - Administração de usuários: o administrador pode criar uma conta com e-mail para cada integrante já cadastrado, bloquear/liberar o acesso e gerar uma nova senha. O integrante pode mudar a própria senha em Minha conta. As senhas geradas são exibidas apenas no resultado da operação; não são armazenadas em texto aberto pelo aplicativo. Não há envio automático de senha nem troca obrigatória no primeiro login.
 - Check-in manual pela diretoria. QR Code, recuperação de senha por e-mail no aplicativo, sorteios automáticos e trilha de auditoria ainda não estão implementados. Não há benefício automático por quantidade de trilhas, conforme regra do grupo. Use o backup do Supabase e a recuperação de senha no painel do Supabase. O JSON exportado é uma cópia de consulta, não um restaurador automático.
 
@@ -143,7 +143,11 @@ Se já aplicou todas as migrações até a 11, execute somente `supabase/12_noti
 
 Após a migração 12, execute somente `supabase/13_notificacoes_lancamentos.sql` integralmente. Eventos de novas mensalidades, baixas, atividades, inscrições, presenças/rateios, pontos, benefícios e movimentações manuais são gravados junto das respectivas operações. Os comunicados usam a data de publicação e aparecem pela central existente. Avisos de lançamento e teste ficam na central por 30 dias; os lembretes anteriores continuam funcionando. A atualização é feita por Supabase Realtime quando disponível, com consulta periódica a cada minuto como alternativa.
 
-No menu Notificações, clique em Enviar teste. Escolha a própria conta ou um integrante com login ativo. O teste não altera valores nem pontos. Para verificar a integração dos gatilhos no seu banco, use opcionalmente `supabase/tests/test_notificacoes_lancamentos.sql` (transação de teste com rollback); não execute como migração. Resultados reais do Realtime e dos gatilhos devem ser conferidos no projeto publicado. Não existe envio push fora do aplicativo nesta versão.
+No menu Notificações, clique em Enviar teste. Escolha a própria conta ou um integrante com login ativo. O teste não altera valores nem pontos. Para verificar a integração dos gatilhos no seu banco, use opcionalmente `supabase/tests/test_notificacoes_lancamentos.sql` (transação de teste com rollback); não execute como migração. Resultados reais do Realtime e dos gatilhos devem ser conferidos no projeto publicado. A migração 14 acrescenta Web Push fora do aplicativo; consulte GUIA_PUSH.md.
+
+## Web Push e aplicativo instalável
+
+Para o envio ao iPhone bloqueado, siga o passo a passo em [GUIA_PUSH.md](GUIA_PUSH.md). A migração 14 usa assinaturas privadas, fila, Vault e chamadas assíncronas ao Vercel.
 
 ## Estrutura
 
@@ -170,6 +174,8 @@ supabase/
   11_financeiro.sql saldo inicial protegido e extrato consolidado
   12_notificacoes.sql marcadores pessoais de leitura e função de baixa
   13_notificacoes_lancamentos.sql eventos de lançamentos e testes em tempo real
+  14_push_celular.sql fila e inscrições Web Push
+  configurar_push_vault.sql modelo de configuração privada (não migração)
   tests/test_notificacoes_lancamentos.sql teste opcional dos gatilhos com rollback
 tests/
   dashboard.test.mjs testes unitários do frontend (Supabase simulado)
