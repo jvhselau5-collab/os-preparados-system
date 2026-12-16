@@ -678,3 +678,25 @@ test('Administrador dispara aviso de teste isolado e visualiza o resultado; inte
   assert.equal(session.rpcCalls.length,0);
  }finally{session.cleanup()}
 });
+test('Aparelho ativado esconde o painel da central e mantém controle em Minha conta',async()=>{
+ const f=bootstrap('member');
+ const oldNav=Object.getOwnPropertyDescriptor(globalThis,'navigator'),oldNotification=Object.getOwnPropertyDescriptor(globalThis,'Notification'),oldFetch=globalThis.fetch;
+ const reg={pushManager:{async getSubscription(){return {endpoint:'https://web.push.apple.com/example'}}}};
+ try{
+  Object.defineProperty(globalThis,'navigator',{configurable:true,value:{userAgent:'iPhone',platform:'iPhone',serviceWorker:{async getRegistration(){return reg},async register(){return reg},ready:Promise.resolve(reg)}}});
+  Object.defineProperty(globalThis,'Notification',{configurable:true,value:{permission:'granted'}});
+  Object.assign(window,{isSecureContext:true,matchMedia:()=>({matches:true}),PushManager:()=>{},Notification:globalThis.Notification});
+  globalThis.fetch=async()=>Response.json({enabled:true});
+  await tick();
+  window.go('notifications');await tick();
+  assert.doesNotMatch(f.nodes['#content'].innerHTML,/push-panel|Testar neste aparelho/);
+  window.go('account');await tick();
+  assert.match(f.nodes['#content'].innerHTML,/Notificações no celular/);
+  assert.match(f.nodes['#content'].innerHTML,/Testar neste aparelho/);
+  assert.match(f.nodes['#content'].innerHTML,/Desativar/);
+ }finally{
+  f.cleanup();globalThis.fetch=oldFetch;
+  if(oldNav)Object.defineProperty(globalThis,'navigator',oldNav);else delete globalThis.navigator;
+  if(oldNotification)Object.defineProperty(globalThis,'Notification',oldNotification);else delete globalThis.Notification;
+ }
+});

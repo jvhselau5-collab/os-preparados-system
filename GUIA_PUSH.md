@@ -41,7 +41,7 @@ O gatilho usa pg_net para enviar o ID da fila à API protegida, em segundo plano
 ## 5. Instalar e testar no iPhone
 - Abra o domínio de produção no Safari; toque em Compartilhar → Adicionar à Tela de Início. Se houver opção Abrir como aplicativo web, deixe ligada. Toque em Adicionar.
 - Abra o ícone Os Preparados e faça login. Vá em Notificações → Ativar notificações e permita a solicitação do iOS.
-- Use Testar neste aparelho. Se aparecer que o serviço aceitou, confira a notificação; isso não comprova entrega até vê-la no iPhone.
+- Na primeira ativação, o teste é enviado automaticamente e o painel de ativação desaparece da central. Para outro teste ou para desativar, acesse Minha conta. Se o serviço aceitar, confira a notificação; isso não comprova entrega até vê-la no iPhone.
 - Bloqueie a tela. No computador, entre na mesma conta e use Notificações → Enviar teste → Somente minha conta. O iPhone deve receber o push.
 - Crie um NOVO comunicado com a data de hoje (não apenas um antigo já cadastrado). Confira a tela bloqueada de uma conta de integrante ativa com push autorizado.
 - Para apresentar na tela bloqueada: Ajustes → Notificações → Os Preparados → Permitir Notificações / Tela Bloqueada. Confira Wi-Fi/dados, modo Foco e resumo agendado, se houver.
@@ -59,4 +59,4 @@ no_devices: nenhum destinatário com aparelho registrado.
 accepted: provedor aceitou a mensagem (não significa que foi exibida).
 partial/failed: envio parcial ou recusado; verifique a configuração, desative e reative no aparelho e gere novo teste.
 skipped: evento removido/expirado.
-Não há reenvio automático de falhas nesta versão. Testes novos não alteram pontos nem caixa. No logout normal o aparelho é desregistrado; se falhar, desligue as notificações nos ajustes do aparelho. Cada integrante ativa no próprio aparelho. Só contas ativas são selecionadas. Valores e detalhes de lançamentos privados ficam dentro do sistema; comunicados e eventos gerais mostram título e trecho do texto. Não há WhatsApp/e-mail, nem push agendado para lembretes de vencimento/aniversário ou comunicados futuros; esses continuam na central interna. 
+Não há reenvio automático de falhas nesta versão. Testes novos não alteram pontos nem caixa. No logout normal, o vínculo com a conta é removido do servidor, preservando a inscrição local quando possível. Ao entrar com a mesma conta e com permissão já concedida, a inscrição ainda válida é restaurada sem outro teste. Se o desligamento falhar, desative nos ajustes do aparelho. Cada integrante ativa no próprio aparelho. Só contas ativas são selecionadas. Valores e detalhes de lançamentos privados ficam dentro do sistema; comunicados e eventos gerais mostram título e trecho do texto. Não há WhatsApp/e-mail, nem push agendado para lembretes de vencimento/aniversário ou comunicados futuros; esses continuam na central interna. 

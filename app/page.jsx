@@ -66,7 +66,7 @@ export default function Home(){
   },[userId,profile]);
   async function logout(){
     if(busy)return;setBusy(true);
-    try{await deactivateDevicePush(supabase)}catch(e){window.alert(e.message||'Desative as notificações nos ajustes do aparelho.')}
+    try{await deactivateDevicePush(supabase,{userId,logout:true})}catch(e){window.alert(e.message||'Desative as notificações nos ajustes do aparelho.')}
     finally{await supabase.auth.signOut();setBusy(false)}
   }
   async function login(e){

@@ -1,4 +1,4 @@
-import {getDevicePush,activateDevicePush,deactivateDevicePush,testDevicePush} from './push-client.mjs';
+import {getDevicePush,activateDevicePush,deactivateDevicePush,testDevicePush,resumeDevicePush} from './push-client.mjs';
 // Cálculo em centavos, com a mesma ordenação usada no banco.
 export function calculateMeetingShares(total, attendees){
  const cents=Math.round(Number(total)*100);
@@ -144,6 +144,7 @@ export function buildNotifications({members=[],fees=[],activities=[],announcemen
 
 export function initializeDashboard(supabase, profile){
 let active=true;
+resumeDevicePush();
 const role=profile.role;
 const writable=k=>role==='admin';
 const $=s=>document.querySelector(s), uid=()=>crypto.randomUUID(), today=()=>cashPaymentDate(new Date()), month=()=>today().slice(0,7);
@@ -155,7 +156,7 @@ const allowed=role==='admin'?null:['dashboard','notifications','members','fees',
 const pages=allowed?allPages.map(([g,items])=>[g,items.filter(([id])=>allowed.includes(id))]).filter(x=>x[1].length):allPages;
 function titleOf(p){return pages.flatMap(x=>x[1]).find(x=>x[0]===p)?.[2]||p}
 function nav(){ $('#nav').innerHTML=pages.map(([group,items])=>'<div class="nav-title">'+group+'</div><div class="nav">'+items.map(([id,ic,t])=>'<button class="'+(page===id?'active':'')+'" onclick="go(\''+id+'\')"><span class="ic">'+ic+'</span>'+t+(id==='notifications'?'<span class="notice-nav-count" id="notice-nav-count" hidden></span>':'')+'</button>').join('')+'</div>').join('');$('#crumb').textContent=titleOf(page)}
-function go(p){if(allowed&&!allowed.includes(p))return;page=p;selectedMemberId=null;query='';$('#side').classList.remove('open');render();if(p==='users')void refreshUsers();if(p==='notifications'){void refreshNotifications();void refreshDevicePush();}window.scrollTo(0,0)}
+function go(p){if(allowed&&!allowed.includes(p))return;page=p;selectedMemberId=null;query='';$('#side').classList.remove('open');render();if(p==='users')void refreshUsers();if(p==='notifications')void refreshNotifications();if(p==='notifications'||p==='account')void refreshDevicePush();window.scrollTo(0,0)}
 function toast(s){const el=$('#toast');if(!active||!el)return;el.textContent=s;el.hidden=false;clearTimeout(window.tt);window.tt=setTimeout(()=>el.hidden=true,2600)}
 function head(t,sub,actions=''){return '<div class="heading"><div><h1>'+t+'</h1><p class="sub">'+sub+'</p></div><div class="actions">'+actions+'</div></div>'}
 function button(t,action,cls=''){return '<button class="btn '+cls+'" onclick="'+action+'">'+t+'</button>'}
@@ -234,33 +235,38 @@ function printCash(){
 
 let noticeSource={members:[],fees:[],activities:[],announcements:[],events:[]},noticeReads=new Set(),noticeReady=false,noticeSyncError='',noticeLoading=false,noticeBusy=false,noticeEpoch=0,noticeFilter='all',noticeType='',noticeEventsReady=false;
 let renderedNotices=[];
-let pushState=null,pushBusy=false,pushMessage='';
-function pushPanel(){
+let pushState=null,pushBusy=false,pushChecking=false,pushMessage='';
+function pushPanel(management=false){
  const state=pushState;
+ if(!management&&(!state||state.enabled))return '';
  let status=state?.install?'No iPhone, abra no Safari, toque em Compartilhar → Adicionar à Tela de Início. Abra pelo novo ícone.':state?.denied?'Permissão bloqueada. Libere em Ajustes → Notificações → Os Preparados.':state&&!state.supported?'Este navegador não oferece notificações push.':state?.enabled?'Ativadas neste aparelho.':'Ative para receber avisos na tela bloqueada, mesmo com o aplicativo fechado.';
  let actions=state?.supported&&!state.install&&!state.denied?(state.enabled?button('Testar neste aparelho','manageDevicePush(\'test\')','secondary')+button('Desativar','manageDevicePush(\'disable\')','secondary'):button('Ativar notificações','manageDevicePush(\'enable\')')):'';
  if(pushBusy)actions='<span class="faint">Aguarde…</span>';
  return '<div class="panel push-panel"><div><h2>Notificações no celular</h2><p class="sub">'+esc(status)+'</p>'+(pushMessage?'<p role="status" class="form-help">'+esc(pushMessage)+'</p>':'')+'</div><div class="actions">'+actions+'</div></div>';
 }
 async function refreshDevicePush(){
- if(!active||pushBusy)return;
- try{const result=await getDevicePush(supabase);if(!active||pushBusy)return;pushState=result}
- catch(e){if(!active||pushBusy)return;pushMessage=errorMessage(e);pushState={supported:true,enabled:false}}
- if(page==='notifications')render();
+ if(!active||pushBusy||pushChecking)return;
+ pushChecking=true;
+ try{const result=await getDevicePush(supabase,profile.userId);if(!active||pushBusy)return;pushState=result}
+ catch(e){if(!active||pushBusy)return;pushMessage=errorMessage(e);if(!pushState)pushState={supported:true,enabled:false}}
+ finally{pushChecking=false;if(active&&(page==='notifications'||page==='account'))render()}
 }
 async function manageDevicePush(action){
  if(pushBusy||!active)return;
  pushBusy=true;pushMessage='';
  try{
-  // Invoca o pedido de permissão durante o clique, antes do primeiro await.
-  const task=action==='enable'?activateDevicePush(supabase):action==='disable'?deactivateDevicePush(supabase):testDevicePush(supabase);
-  if(page==='notifications')render();
-  await task;if(!active)return;
-  if(action==='enable'){pushState={supported:true,enabled:true};pushMessage='Ativado! Use Testar neste aparelho ou envie um teste pelo computador.'}
+  const task=action==='enable'?activateDevicePush(supabase,profile.userId):action==='disable'?deactivateDevicePush(supabase,{userId:profile.userId}):testDevicePush(supabase);
+  if(page==='notifications'||page==='account')render();
+  const result=await task;if(!active)return;
+  if(action==='enable'){
+   pushState={supported:true,enabled:true};
+   pushMessage=result.testAccepted===false?'Notificações ativadas, mas o teste não foi confirmado. Tente novamente em Minha conta.':result.testAccepted?'Notificações ativadas! Teste aceito pelo serviço de push.':'Notificações já estavam ativadas.';
+   toast(pushMessage);
+  }
   else if(action==='disable'){pushState={supported:true,enabled:false};pushMessage='Notificações desligadas neste aparelho.'}
   else pushMessage='Teste aceito pelo serviço de push. Confira a notificação neste aparelho.';
- }catch(e){if(active)pushMessage=errorMessage(e)}
- finally{pushBusy=false;if(active&&page==='notifications')render()}
+ }catch(e){if(active){pushMessage=errorMessage(e);toast(pushMessage)}}
+ finally{pushBusy=false;if(active&&(page==='notifications'||page==='account'))render()}
 }
 const noticeTypes={fees:'Mensalidades',trails:'Trilhas',meetings:'Reuniões',birthdays:'Aniversários',announcements:'Comunicados',points:'Pontuação',benefits:'Benefícios',transactions:'Financeiro',test:'Testes'};
 const noticeIcons={fees:'▤',trails:'▲',meetings:'▦',birthdays:'♧',announcements:'◉',points:'★',benefits:'◇',transactions:'◈',test:'✓'};
@@ -479,8 +485,8 @@ async function resetUserPassword(memberId){
  try{const result=await usersApi({action:'reset_password',memberId});if(active)showUserCredentials('Senha redefinida',result)}catch(e){toast(errorMessage(e))}finally{userBusy=false}
 }
 function accountPage(){
- return head('Minha conta','Gerencie a senha da sua própria conta.')+
- '<div class="panel account-panel"><div class="panel-head"><h2>Segurança da conta</h2></div><div class="list-row"><div><b>'+esc(profile.display_name||'Minha conta')+'</b><small>'+esc(role==='admin'?'Administrador':'Integrante')+'</small></div></div><p class="form-help">Use uma senha exclusiva e não compartilhe suas credenciais com outras pessoas.</p>'+button('Alterar minha senha','openMyPassword()')+'</div>';
+ return head('Minha conta','Gerencie sua senha e as notificações neste aparelho.')+
+ '<div class="panel account-panel"><div class="panel-head"><h2>Segurança da conta</h2></div><div class="list-row"><div><b>'+esc(profile.display_name||'Minha conta')+'</b><small>'+esc(role==='admin'?'Administrador':'Integrante')+'</small></div></div><p class="form-help">Use uma senha exclusiva e não compartilhe suas credenciais com outras pessoas.</p>'+button('Alterar minha senha','openMyPassword()')+'</div>'+pushPanel(true);
 }
 function openMyPassword(){
  showDialog('Alterar minha senha','<div class="form-grid"><div class="field wide"><label for="current-password">Senha atual</label><input id="current-password" name="current_password" type="password" autocomplete="current-password" required></div><div class="field wide"><label for="new-password">Nova senha (mínimo de 12 caracteres)</label><input id="new-password" name="new_password" type="password" minlength="12" maxlength="128" autocomplete="new-password" required></div><div class="field wide"><label for="confirm-password">Confirme a nova senha</label><input id="confirm-password" name="confirm_password" type="password" minlength="12" maxlength="128" autocomplete="new-password" required></div></div>',async fd=>{
@@ -799,8 +805,8 @@ const onDialogClosed=()=>{if(!dialog?.open){clearUserCredentials();const form=$(
 dialog?.addEventListener?.('close',onDialogClosed);
 
 start();
-if(page==='notifications')void refreshDevicePush();
-const onNoticeFocus=()=>{if(active&&document.visibilityState!=='hidden'){void refreshNotifications();if(page==='notifications')void refreshDevicePush()}};
+void refreshDevicePush();
+const onNoticeFocus=()=>{if(active&&document.visibilityState!=='hidden'){void refreshNotifications();void refreshDevicePush()}};
 window.addEventListener?.('focus',onNoticeFocus);
 const noticeTimer=window.setInterval?.(onNoticeFocus,60000);
 let noticeChannel=null,realtimeTimer=null;

@@ -21,11 +21,22 @@ export function validEndpoint(value){
 export function validSubscription(s){
  return !!s&&validEndpoint(s.endpoint)&&validKey(s.keys?.p256dh,65)&&Buffer.from(s.keys.p256dh,'base64url')[0]===4&&validKey(s.keys?.auth,16);
 }
-function configOK(c){
- try{
-  const u=new URL(c.url);return u.protocol==='https:'&&u.pathname==='/'&&!u.username&&!u.password&&!u.search&&!u.hash&&roleKey(c.publicKey,'anon','sb_publishable_')&&roleKey(c.secretKey,'service_role','sb_secret_')&&validKey(c.vapidPublic,65)&&validKey(c.vapidPrivate,32)&&typeof c.subject==='string'&&/^mailto:[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c.subject);
- }catch{return false}
+function configIssues(c){
+ const issues=[];
+ try {
+  const u=new URL(c.url);
+  if(u.protocol!=='https:' || u.pathname!=='/' ||
+     u.username || u.password || u.search || u.hash)
+   issues.push('NEXT_PUBLIC_SUPABASE_URL');
+ } catch {issues.push('NEXT_PUBLIC_SUPABASE_URL')}
+ if(!roleKey(c.publicKey,'anon','sb_publishable_'))issues.push('NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY');
+ if(!roleKey(c.secretKey,'service_role','sb_secret_'))issues.push('SUPABASE_SECRET_KEY');
+ if(!validKey(c.vapidPublic,65))issues.push('VAPID_PUBLIC_KEY');
+ if(!validKey(c.vapidPrivate,32))issues.push('VAPID_PRIVATE_KEY');
+ if(!/^mailto:[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c.subject||''))issues.push('VAPID_SUBJECT');
+ return issues;
 }
+function configOK(c){return configIssues(c).length===0}
 function secretOK(actual,expected){
  if(typeof expected!=='string'||expected.length<32)return false;
  const a=Buffer.from(actual),b=Buffer.from(expected);
@@ -64,7 +75,7 @@ async function deliver(webpush,c,db,s,payload){
 export function createDeviceHandler({createClient,getConfig,webpush}){
  return async function handle(req){
   try{
-   const c=getConfig();if(!configOK(c))return fail('Configure as chaves Web Push na Vercel.',503);
+   const c=getConfig();if(!configOK(c))return fail('Confira na Vercel: '+configIssues(c).join(', '),503);
    const p=await actor(createClient,c,req);if(!p)return fail('Entre novamente com uma conta ativa.',401);
    if(req.method==='GET')return json({publicKey:c.vapidPublic});
    if(req.method!=='POST')return fail('Método inválido.',405);
