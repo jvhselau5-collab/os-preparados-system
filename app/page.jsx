@@ -28,15 +28,36 @@ export default function Home(){
   },[]);
   const userId=session?.user.id;
   useEffect(()=>{
-    let active=true;
+    let active=true,checking=false;
     if(!userId||!supabase){setProfile(null);return;}
     setProfile(null);
-    supabase.from('profiles').select('role, memberId, active, display_name').eq('user_id',userId).maybeSingle().then(({data,error:e})=>{
-      if(!active)return;
-      if(e||!data?.active||!['admin','member'].includes(data.role)||(data.role==='member'&&!data.memberId)){setError('Acesso não autorizado. Solicite a liberação do seu perfil à diretoria.');supabase.auth.signOut();return;}
-      setError('');setProfile(data);
-    }).catch(()=>{if(active){setError('Falha ao verificar seu perfil.');supabase.auth.signOut();}});
-    return()=>{active=false};
+    async function checkProfile(initial=false){
+      if(checking||!active)return;
+      checking=true;
+      try{
+        const {data,error:e}=await supabase.from('profiles').select('role, memberId, active, display_name').eq('user_id',userId).maybeSingle();
+        if(!active)return;
+        if(e){
+          if(initial){setError('Falha ao verificar seu perfil.');await supabase.auth.signOut();}
+          return;
+        }
+        if(!data?.active||!['admin','member'].includes(data.role)||(data.role==='member'&&!data.memberId)){
+          setError('Acesso não autorizado. Solicite a liberação do seu perfil à diretoria.');
+          setProfile(null);
+          await supabase.auth.signOut();
+          return;
+        }
+        setError('');
+        setProfile(old=>old&&old.role===data.role&&old.memberId===data.memberId&&old.active===data.active&&old.display_name===data.display_name?old:data);
+      }catch{if(active&&initial){setError('Falha ao verificar seu perfil.');await supabase.auth.signOut()}}
+      finally{checking=false}
+    }
+    void checkProfile(true);
+    const onFocus=()=>{if(document.visibilityState==='visible')void checkProfile()};
+    window.addEventListener('focus',onFocus);
+    document.addEventListener('visibilitychange',onFocus);
+    const timer=window.setInterval(onFocus,60000);
+    return()=>{active=false;window.removeEventListener('focus',onFocus);document.removeEventListener('visibilitychange',onFocus);window.clearInterval(timer)};
   },[userId]);
   useEffect(()=>{
     if(!session||!profile||!supabase)return;

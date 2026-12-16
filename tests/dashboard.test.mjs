@@ -14,10 +14,10 @@ function bootstrap(role,fixture=tables,onRpc=null){
  const nodes={};
  globalThis.document={querySelector(sel){return nodes[sel]??=({innerHTML:'',textContent:'',classList:{remove(){}},hidden:true,showModal(){},close(){}})}};
  globalThis.window={scrollTo(){}};
- const calls=[],rpcCalls=[];
- const mock={rpc(name,args){rpcCalls.push({name,args});onRpc?.(name,args,fixture);return Promise.resolve({data:args.p_id,error:null})},from(t){calls.push(t);return{select(){return this},order(){return this},range(){return Promise.resolve({data: role==='member'&&t==='transactions'?[]:role==='member'&&t==='members'?fixture.members.filter(m=>m.id===member.id):role==='member'&&['attendance','fees','points','benefits','trail_registrations'].includes(t)?(fixture[t]||[]).filter(a=>a.memberId===member.id):fixture[t]||[],error:null})}}}};
+ const calls=[],rpcCalls=[],authCalls=[];
+ const mock={auth:{async getSession(){return {data:{session:{access_token:'test-session'}},error:null}},async getUser(){return {data:{user:{id:'current-user',email:'current@example.com'}},error:null}},async signInWithPassword(args){authCalls.push(['verify',args]);return {data:{user:{id:'current-user'}},error:null}},async updateUser(args){authCalls.push(['update',args]);return {data:{},error:null}}},rpc(name,args){rpcCalls.push({name,args});onRpc?.(name,args,fixture);return Promise.resolve({data:args.p_id,error:null})},from(t){calls.push(t);return{select(){return this},order(){return this},range(){return Promise.resolve({data: role==='member'&&t==='transactions'?[]:role==='member'&&t==='members'?fixture.members.filter(m=>m.id===member.id):role==='member'&&['attendance','fees','points','benefits','trail_registrations'].includes(t)?(fixture[t]||[]).filter(a=>a.memberId===member.id):fixture[t]||[],error:null})}}}};
  const cleanup=initializeDashboard(mock,{role,memberId:member.id,display_name:member.name});
- return {nodes,calls,cleanup,rpcCalls};
+ return {nodes,calls,cleanup,rpcCalls,authCalls};
 }
 test('Painel de administrador calcula o caixa e mostra menus',async()=>{
  const {nodes,calls,cleanup}=bootstrap('admin');await tick();
@@ -519,4 +519,52 @@ test('Saldo inicial usa RPC dedicada e não expõe ação ao integrante',async()
  assert.doesNotMatch(memberSession.nodes['#content'].innerHTML,/Saldo inicial|Fechamento do período/);
  assert.equal(memberSession.rpcCalls.length,0);
  memberSession.cleanup();
+});
+
+test('Administração lista contas, cria vínculo e exibe senha uma vez',async()=>{
+ const oldFetch=globalThis.fetch,oldFD=globalThis.FormData,requests=[];
+ let accounts=[{memberId:member.id,role:'member',active:true,email:'pilot@example.com'}];
+ globalThis.fetch=async (url,options)=>{
+   requests.push({url,options});
+   if(options.method==='GET')return Response.json({accounts});
+   const data=JSON.parse(options.body);
+   accounts=[...accounts,{memberId:data.memberId,role:'member',active:true,email:data.email}];
+   return Response.json({email:data.email,password:'Generated_OnlyOnce_!9'},{status:201});
+ };
+ const {nodes,cleanup}=bootstrap('admin');
+ try{
+  await tick();window.go('users');await tick();
+  assert.match(nodes['#nav'].innerHTML,/Administração de usuários/);
+  assert.match(nodes['#content'].innerHTML,/pilot@example.com/);
+  assert.match(nodes['#content'].innerHTML,/Sem acesso/);
+  window.setUserFilter('Sem acesso');
+  assert.doesNotMatch(nodes['#content'].innerHTML,/pilot@example.com/);
+  window.openUserCreate(otherMember.id);
+  assert.match(nodes['#form'].innerHTML,/E-mail de acesso/);
+  globalThis.FormData=class{get(k){return {memberId:otherMember.id,email:'new@example.com'}[k]}};
+  await nodes['#form'].onsubmit({preventDefault(){},currentTarget:{querySelector(){return {disabled:false}}}});
+  assert.match(nodes['#form'].innerHTML,/Generated_OnlyOnce_!9/);
+  assert.doesNotMatch(nodes['#content'].innerHTML,/Generated_OnlyOnce_!9/);
+  const post=requests.find(r=>r.options.method==='POST');
+  assert.deepEqual(JSON.parse(post.options.body),{action:'create',memberId:otherMember.id,email:'new@example.com'});
+  assert.equal(post.options.headers.Authorization,'Bearer test-session');
+  window.closeDialog();
+  assert.doesNotMatch(nodes['#form'].innerHTML,/Generated_OnlyOnce_!9/);
+ }finally{globalThis.fetch=oldFetch;globalThis.FormData=oldFD;cleanup()}
+});
+test('Integrante não enxerga administração e pode alterar apenas sua própria senha',async()=>{
+ const {nodes,cleanup,authCalls}=bootstrap('member');
+ const oldFD=globalThis.FormData;
+ try{
+   await tick();
+   assert.doesNotMatch(nodes['#nav'].innerHTML,/Administração de usuários/);
+   window.go('users');
+   assert.doesNotMatch(nodes['#content'].innerHTML,/Criar acesso/);
+   window.go('account');assert.match(nodes['#content'].innerHTML,/Alterar minha senha/);
+   window.openMyPassword();
+   globalThis.FormData=class{get(k){return {current_password:'oldPassword',new_password:'newUniquePass!9',confirm_password:'newUniquePass!9'}[k]}};
+   await nodes['#form'].onsubmit({preventDefault(){},currentTarget:{querySelector(){return {disabled:false}}}});
+   assert.deepEqual(authCalls,[['verify',{email:'current@example.com',password:'oldPassword'}],['update',{password:'newUniquePass!9'}]]);
+   assert.equal(nodes['#form'].innerHTML,'');
+ }finally{globalThis.FormData=oldFD;cleanup()}
 });

@@ -67,3 +67,12 @@
 .cash-stats .metric strong{font-size:clamp(18px,2vw,24px);overflow-wrap:anywhere;white-space:normal}
 .cash-warning{padding:10px 12px;border-radius:8px;border:1px solid #704921;color:#e9ba8a;margin-bottom:14px}
 @media print{.no-print{display:none!important}.cash-panel{break-inside:auto;overflow:visible}.cash-panel .table-wrap{overflow:visible}.cash-panel table{font-size:10px;min-width:0;width:100%}.cash-panel .metric-label,.cash-panel .metric small,.cash-panel .form-help,.cash-panel .faint{color:#333!important}.cash-panel .tag{color:#111;border:0;background:transparent}.cash-panel .green,.cash-panel .red{color:#111!important}.cash-stats{grid-template-columns:repeat(3,1fr)}.cash-stats .metric strong{font-size:16px}.cash-panel tr{break-inside:avoid}.cash-panel thead{display:table-header-group}}
+
+/* Administração de usuários e segurança da conta. */
+.user-stats{grid-template-columns:repeat(auto-fit,minmax(min(185px,100%),1fr))}
+.user-filter{max-width:240px;min-width:150px}
+.user-error{color:#f5a0a0}
+.account-panel{max-width:660px}
+.account-panel .form-help{margin:16px 0}
+#issued-password,#issued-email{font-family:ui-monospace,monospace}
+@media(max-width:700px){.user-filter{max-width:none;flex:1}.user-stats .metric strong{font-size:24px}}

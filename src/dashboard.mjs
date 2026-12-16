@@ -92,12 +92,12 @@ const $=s=>document.querySelector(s), uid=()=>crypto.randomUUID(), today=()=>cas
 const base={members:[],fees:[],transactions:[],trails:[],meetings:[],points:[],benefits:[],announcements:[],checkins:[],trailRegistrations:[],settings:{fee:40,due_day:'',name:'Trilheiros Os Preparados',meetingPoints:''}};
 let data=structuredClone(base);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));const money=v=>Number(v||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});const date=v=>v?v.split('-').reverse().join('/'):'—';const name=id=>data.members.find(m=>m.id===id)?.name||'Integrante removido';const sum=(arr,fn)=>arr.reduce((a,b)=>a+Number(fn(b)||0),0);const monthName=m=>{if(!m)return '—';return m.slice(5)+'/'+m.slice(0,4)};let page='dashboard',query='',feeMonth=month(),feeStatus='',feeMember='',selectedMemberId=null,cashYear='',cashMonth='',cashSource='',cashType='',cashCategory='';
-const allPages=[['PRINCIPAL',[['dashboard','▥','Visão geral'],['members','♙','Integrantes'],['fees','▤','Mensalidades'],['transactions','◈','Financeiro']]],['ATIVIDADES',[['trails','▲','Trilhas'],['meetings','▦','Reuniões'],['checkins','▧','Check-in'],['points','★','Pontuação e ranking'],['benefits','◇','Benefícios']]],['GRUPO',[['announcements','◉','Comunicados'],['birthdays','♧','Aniversariantes'],['reports','▣','Relatórios'],['settings','⚙','Configurações']]]];
-const allowed=role==='admin'?null:['dashboard','members','fees','trails','meetings','checkins','points','benefits','announcements'];
+const allPages=[['PRINCIPAL',[['dashboard','▥','Visão geral'],['members','♙','Integrantes'],['fees','▤','Mensalidades'],['transactions','◈','Financeiro']]],['ATIVIDADES',[['trails','▲','Trilhas'],['meetings','▦','Reuniões'],['checkins','▧','Check-in'],['points','★','Pontuação e ranking'],['benefits','◇','Benefícios']]],['GRUPO',[['announcements','◉','Comunicados'],['birthdays','♧','Aniversariantes'],['reports','▣','Relatórios'],['settings','⚙','Configurações'],['users','♙','Administração de usuários'],['account','◉','Minha conta']]]];
+const allowed=role==='admin'?null:['dashboard','members','fees','trails','meetings','checkins','points','benefits','announcements','account'];
 const pages=allowed?allPages.map(([g,items])=>[g,items.filter(([id])=>allowed.includes(id))]).filter(x=>x[1].length):allPages;
 function titleOf(p){return pages.flatMap(x=>x[1]).find(x=>x[0]===p)?.[2]||p}
 function nav(){ $('#nav').innerHTML=pages.map(([group,items])=>'<div class="nav-title">'+group+'</div><div class="nav">'+items.map(([id,ic,t])=>'<button class="'+(page===id?'active':'')+'" onclick="go(\''+id+'\')"><span class="ic">'+ic+'</span>'+t+'</button>').join('')+'</div>').join('');$('#crumb').textContent=titleOf(page)}
-function go(p){if(allowed&&!allowed.includes(p))return;page=p;selectedMemberId=null;query='';$('#side').classList.remove('open');render();window.scrollTo(0,0)}
+function go(p){if(allowed&&!allowed.includes(p))return;page=p;selectedMemberId=null;query='';$('#side').classList.remove('open');render();if(p==='users')void refreshUsers();window.scrollTo(0,0)}
 function toast(s){const el=$('#toast');if(!active||!el)return;el.textContent=s;el.hidden=false;clearTimeout(window.tt);window.tt=setTimeout(()=>el.hidden=true,2600)}
 function head(t,sub,actions=''){return '<div class="heading"><div><h1>'+t+'</h1><p class="sub">'+sub+'</p></div><div class="actions">'+actions+'</div></div>'}
 function button(t,action,cls=''){return '<button class="btn '+cls+'" onclick="'+action+'">'+t+'</button>'}
@@ -108,7 +108,7 @@ function table(headers,rows){return '<div class="table-wrap"><table><thead><tr>'
 function editBtns(k,id){if(!writable(k))return '';return '<div class="actions">'+button('Editar',"openForm('"+k+"','"+id+"')",'secondary sm')+button('Excluir',"removeItem('"+k+"','"+id+"')",'danger sm')+'</div>'}
 function records(k){if(k==='fees')return filteredFees();return (k==='points'?buildPointHistory(data):data[k]).filter(x=>!query||JSON.stringify(x).toLowerCase().includes(query.toLowerCase())||name(x.memberId).toLowerCase().includes(query.toLowerCase()))}
 function searchBox(){return '<input class="search" aria-label="Buscar registros" placeholder="Buscar registros..." value="'+esc(query)+'" oninput="opSearch(this.value)">'}
-function refreshTable(){const list=$('#records');if(list)list.innerHTML=recordBody();if(page==='transactions'&&$('#cash-count'))$('#cash-count').textContent=filteredCashRows().length+' registro(s)';if(page==='fees'&&$('#fee-count'))$('#fee-count').textContent=filteredFees().length+' registro(s)';if(page==='points'&&$('#points-count'))$('#points-count').textContent=records('points').length+' registro(s)'}
+function refreshTable(){if(page==='users'){const list=$('#records');if(list)list.innerHTML=userRows();if($('#users-count'))$('#users-count').textContent=filteredUserRows().length+' registro(s)';return}const list=$('#records');if(list)list.innerHTML=recordBody();if(page==='transactions'&&$('#cash-count'))$('#cash-count').textContent=filteredCashRows().length+' registro(s)';if(page==='fees'&&$('#fee-count'))$('#fee-count').textContent=filteredFees().length+' registro(s)';if(page==='points'&&$('#points-count'))$('#points-count').textContent=records('points').length+' registro(s)'}
 function amountBalance(){return summarizeCash(buildCashLedger(data)).closing/100}
 const cashSourceLabels={manual:'Manual',fee:'Mensalidade',trail:'Inscrição paga pelo grupo',opening:'Saldo inicial'};
 function cashPeriod(){return cashYear+(cashYear&&cashMonth?'-'+cashMonth:'')}
@@ -172,6 +172,128 @@ function printCash(){
  const old=[query,cashSource,cashType,cashCategory];
  query=cashSource=cashType=cashCategory='';render();
  try{window.print()}finally{[query,cashSource,cashType,cashCategory]=old;render()}
+}
+
+/* Administração de contas de integrantes. A autorização real é validada novamente no servidor. */
+let userAccounts=null,userAccountsLoading=false,userAccountsError='',userFilter='',userBusy=false,credentialDialog=false;
+async function usersApi(body){
+ if(role!=='admin')throw new Error('Acesso restrito.');
+ const {data:sessionData,error:sessionError}=await supabase.auth.getSession();
+ if(sessionError||!sessionData?.session?.access_token)throw new Error('Entre novamente no sistema.');
+ const headers={Authorization:'Bearer '+sessionData.session.access_token};
+ if(body)headers['Content-Type']='application/json';
+ const result=await fetch('/api/admin/users',{method:body?'POST':'GET',headers,cache:'no-store',...(body?{body:JSON.stringify(body)}:{})});
+ let payload;try{payload=await result.json()}catch{throw new Error('API de usuários indisponível. Confira o deploy.')}
+ if(!result.ok)throw new Error(payload.error||'Não foi possível concluir.');
+ return payload;
+}
+async function refreshUsers(){
+ if(role!=='admin'||userAccountsLoading)return;
+ userAccountsLoading=true;userAccountsError='';if(page==='users')render();
+ try{
+  const result=await usersApi();
+  if(!Array.isArray(result.accounts))throw new Error('Resposta inválida do servidor.');
+  if(active)userAccounts=result.accounts;
+ }catch(e){if(active){userAccounts=null;userAccountsError=e.message||'Não foi possível carregar as contas.'}}
+ finally{userAccountsLoading=false;if(active&&page==='users')render()}
+}
+function userMemberRows(){
+ const accountMap=new Map((userAccounts||[]).map(a=>[a.memberId,a]));
+ return data.members.map(member=>({member,account:accountMap.get(member.id)}));
+}
+function userState({account}){return !account?'Sem acesso':account.role==='admin'?'Administrador':account.active?'Ativo':'Bloqueado'}
+function filteredUserRows(){
+ const q=query.trim().toLowerCase();
+ return userMemberRows().filter(row=>{
+  return (!userFilter||userState(row)===userFilter)&&(!q||[row.member.name,row.member.rider_number,row.account?.email,userState(row)].join(' ').toLowerCase().includes(q));
+ });
+}
+function setUserFilter(value){if(role!=='admin')return;userFilter=value;render()}
+function userRows(){
+ if(!userAccounts)return empty('Contas indisponíveis','Carregue os usuários para continuar.');
+ const rows=filteredUserRows();
+ return rows.length?table(['Integrante','Número','E-mail de acesso','Situação da conta','Ações'],rows.map(row=>{
+  const {member:m,account:a}=row,state=userState(row);
+  let actions='';
+  if(!a)actions=button('Criar acesso',"openUserCreate('"+m.id+"')",'sm');
+  else if(a.role==='member')actions='<div class="actions">'+button('Redefinir senha',"resetUserPassword('"+m.id+"')",'secondary sm')+button(a.active?'Bloquear':'Liberar',"setUserAccess('"+m.id+"',"+(!a.active)+")",a.active?'danger sm':'sm')+'</div>';
+  else actions='<span class="faint">Gerenciado no Supabase</span>';
+  return [esc(m.name),esc(m.rider_number||'—'),esc(a?.email||'—'),tag(state,state==='Ativo'?'ok':state==='Bloqueado'?'no':'neutral'),actions];
+ })):empty('Nenhum integrante encontrado','Cadastre integrantes ou altere a busca.');
+}
+function usersPage(){
+ if(role!=='admin')return '';
+ const heading=head('Administração de usuários','Crie e controle o acesso individual dos integrantes.',button('Atualizar','refreshUsers()','secondary')+(userAccounts&&userMemberRows().some(r=>!r.account)?button('+ Criar acesso','openUserCreate()'):''));
+ if(userAccountsLoading)return heading+'<div class="panel loading">Carregando contas…</div>';
+ if(userAccountsError)return heading+'<div class="panel"><h2>Não foi possível carregar as contas</h2><p class="form-help user-error">'+esc(userAccountsError)+'</p>'+button('Tentar novamente','refreshUsers()','secondary')+'</div>';
+ if(!userAccounts)return heading+'<div class="panel">'+button('Carregar contas','refreshUsers()')+'</div>';
+ const rows=userMemberRows();
+ return heading+'<div class="stats user-stats">'+metric('Contas ativas',rows.filter(r=>r.account?.role==='member'&&r.account.active).length,'♙','Integrantes com acesso')+metric('Sem acesso',rows.filter(r=>!r.account).length,'◇','Aguardando criação')+metric('Bloqueados',rows.filter(r=>r.account?.role==='member'&&!r.account.active).length,'×','Acesso desativado')+'</div>'+
+ '<div class="panel"><div class="panel-head"><h2>Contas dos integrantes</h2></div><div class="toolrow">'+searchBox()+'<select class="user-filter" aria-label="Filtrar situação da conta" onchange="setUserFilter(this.value)">'+[['','Todas as situações'],['Ativo','Ativo'],['Sem acesso','Sem acesso'],['Bloqueado','Bloqueado'],['Administrador','Administrador']].map(([v,t])=>'<option value="'+esc(v)+'" '+(v===userFilter?'selected':'')+'>'+t+'</option>').join('')+'</select><span class="faint" id="users-count">'+filteredUserRows().length+' registro(s)</span></div><div id="records">'+userRows()+'</div></div>'+
+ '<p class="form-help">Bloquear uma conta retira o acesso aos dados e não exclui a ficha, os pontos nem o histórico. A situação de acesso é independente da situação do cadastro. Contas de administradores são gerenciadas diretamente no Supabase.</p>';
+}
+function openUserCreate(memberId){
+ if(role!=='admin'||!userAccounts||userBusy)return;
+ const eligible=userMemberRows().filter(r=>!r.account).map(r=>[r.member.id,r.member.name+(r.member.rider_number?' · Nº '+r.member.rider_number:'')]);
+ if(!eligible.length){toast('Todos os integrantes já possuem acesso.');return}
+ showDialog('Criar acesso do integrante','<div class="form-grid">'+select('Integrante','memberId',eligible,memberId||'',true,true)+field('E-mail de acesso','email','email','',true,true)+'<div class="field wide"><p class="form-help">Confira o e-mail antes de salvar. A conta será criada com uma senha forte gerada pelo sistema, exibida somente uma vez para que você entregue ao integrante em particular.</p></div></div>',async fd=>{
+  if(userBusy)return;
+  userBusy=true;
+  try{
+   const result=await usersApi({action:'create',memberId:fd.get('memberId'),email:String(fd.get('email')||'').trim()});
+   if(!active)return;
+   // Depois da criação, mostre as credenciais mesmo que a atualização da lista falhe.
+   showUserCredentials('Acesso criado',result);
+   await refreshUsers();
+  }finally{userBusy=false}
+ });
+}
+function showUserCredentials(title,result){
+ if(!active||role!=='admin')return;
+ credentialDialog=true;
+ $('#dialogTitle').textContent=title;
+ $('#form').innerHTML='<div class="form-grid"><div class="field wide"><label for="issued-email">E-mail de acesso</label><input id="issued-email" type="text" readonly value="'+esc(result.email)+'" autocomplete="off"></div><div class="field wide"><label for="issued-password">Senha gerada</label><input id="issued-password" type="text" readonly value="'+esc(result.password)+'" autocomplete="off"></div></div><p class="form-help">Copie a senha agora e envie apenas ao titular por um canal privado. Ela não poderá ser consultada depois. O integrante pode trocá-la em Minha conta.</p><div class="dialog-foot"><button class="btn secondary" type="button" onclick="copyUserPassword()">Copiar senha</button><button class="btn" type="button" onclick="closeDialog()">Concluir</button></div>';
+ $('#form').onsubmit=e=>e.preventDefault();
+ if(!$('#dialog').open)$('#dialog').showModal();
+}
+function clearUserCredentials(){
+ if(!credentialDialog)return;
+ credentialDialog=false;
+ const form=$('#form');if(form){form.innerHTML='';form.onsubmit=null}
+}
+async function copyUserPassword(){
+ if(!credentialDialog||!active)return;
+ const input=$('#issued-password');if(!input)return;
+ try{await navigator.clipboard.writeText(input.value);toast('Senha copiada.')}catch{input.select();toast('Selecione e copie a senha.')}
+}
+async function setUserAccess(memberId,enabled){
+ if(role!=='admin'||!userAccounts||userBusy||!userAccounts.some(a=>a.memberId===memberId&&a.role==='member'))return;
+ if(!confirm(enabled?'Liberar o acesso deste integrante?':'Bloquear o acesso deste integrante? O histórico será preservado.'))return;
+ userBusy=true;
+ try{await usersApi({action:'set_active',memberId,active:enabled});if(active){await refreshUsers();toast(enabled?'Acesso liberado.':'Acesso bloqueado.')}}catch(e){toast(errorMessage(e))}finally{userBusy=false}
+}
+async function resetUserPassword(memberId){
+ if(role!=='admin'||!userAccounts||userBusy||!userAccounts.some(a=>a.memberId===memberId&&a.role==='member'))return;
+ if(!confirm('Gerar uma nova senha? A senha anterior deixará de funcionar em novos logins.'))return;
+ userBusy=true;
+ try{const result=await usersApi({action:'reset_password',memberId});if(active)showUserCredentials('Senha redefinida',result)}catch(e){toast(errorMessage(e))}finally{userBusy=false}
+}
+function accountPage(){
+ return head('Minha conta','Gerencie a senha da sua própria conta.')+
+ '<div class="panel account-panel"><div class="panel-head"><h2>Segurança da conta</h2></div><div class="list-row"><div><b>'+esc(profile.display_name||'Minha conta')+'</b><small>'+esc(role==='admin'?'Administrador':'Integrante')+'</small></div></div><p class="form-help">Use uma senha exclusiva e não compartilhe suas credenciais com outras pessoas.</p>'+button('Alterar minha senha','openMyPassword()')+'</div>';
+}
+function openMyPassword(){
+ showDialog('Alterar minha senha','<div class="form-grid"><div class="field wide"><label for="current-password">Senha atual</label><input id="current-password" name="current_password" type="password" autocomplete="current-password" required></div><div class="field wide"><label for="new-password">Nova senha (mínimo de 12 caracteres)</label><input id="new-password" name="new_password" type="password" minlength="12" maxlength="128" autocomplete="new-password" required></div><div class="field wide"><label for="confirm-password">Confirme a nova senha</label><input id="confirm-password" name="confirm_password" type="password" minlength="12" maxlength="128" autocomplete="new-password" required></div></div>',async fd=>{
+  const current=String(fd.get('current_password')||''),password=String(fd.get('new_password')||''),confirmation=String(fd.get('confirm_password')||'');
+  if(password.length<12||password.length>128||password!==confirmation||password===current||!current)throw new Error('Confira a senha atual e a nova senha; use pelo menos 12 caracteres e confirme corretamente.');
+  const {data:auth,error:authError}=await supabase.auth.getUser();
+  if(authError||!auth?.user?.email)throw new Error('Entre novamente no sistema.');
+  const verified=await supabase.auth.signInWithPassword({email:auth.user.email,password:current});
+  if(verified.error||verified.data?.user?.id!==auth.user.id)throw new Error('Não foi possível confirmar a senha atual.');
+  const changed=await supabase.auth.updateUser({password});
+  if(changed.error)throw new Error('Não foi possível alterar a senha. Confira os requisitos de segurança do Supabase.');
+  if(active){closeDialog();$('#form').innerHTML='';toast('Senha alterada com sucesso.')}
+ });
 }
 
 function rank(){const history=buildPointHistory(data),totals=new Map();for(const p of history)totals.set(p.memberId,(totals.get(p.memberId)||0)+Number(p.value||0));return data.members.map(m=>({name:m.name,id:m.id,points:totals.get(m.id)||0})).sort((a,b)=>b.points-a.points||a.name.localeCompare(b.name))}
@@ -341,13 +463,13 @@ async function payMeetingShare(id,memberId,paid){
 function activityName(id){return [...data.trails,...data.meetings].find(x=>x.id===id)?.title||'Atividade removida'}
 function birthdays(){const a=data.members.filter(x=>x.birth).sort((a,b)=>a.birth.slice(5).localeCompare(b.birth.slice(5)));return head('Aniversariantes','Veja os aniversários cadastrados dos integrantes.')+'<div class="panel">'+(a.length?table(['Integrante','Aniversário'],a.map(m=>[esc(m.name),m.birth.slice(8)+'/'+m.birth.slice(5,7)])):empty('Nenhum aniversário cadastrado','Preencha a data de nascimento no cadastro dos integrantes.'))+'</div>'}
 function reports(){return head('Relatórios','Consulte os totais ou exporte os registros.',button('Imprimir / PDF','window.print()','secondary'))+'<div class="stats">'+metric('Integrantes',data.members.length,'♙','Total cadastrado')+metric('Mensalidades pagas',money(sum(data.fees.filter(f=>f.status==='Pago'),f=>f.amount)),'▤','Total registrado')+metric('Saldo',money(amountBalance()),'◈','Caixa do grupo')+'</div><div class="panel"><div class="panel-head"><h2>Resumo dos módulos</h2></div>'+table(['Módulo','Registros'],Object.keys(conf).map(k=>[conf[k][0],k==='points'?buildPointHistory(data).length:k==='transactions'?buildCashLedger(data).length:data[k].length]))+'<div class="toolbar section-gap">'+button('Exportar backup JSON','downloadBackup()')+button('Exportar CSV financeiro','downloadCSV()','secondary')+'</div></div>'}
-function settings(){return head('Configurações','Personalize as regras conforme as decisões da diretoria.')+'<div class="panel"><div class="panel-head"><h2>Regras do grupo</h2></div><form onsubmit="saveSettings(event)"><div class="form-grid">'+field('Nome do grupo','name','text',data.settings.name,true,true)+field('Valor padrão da mensalidade (R$)','fee','number',data.settings.fee,false)+field('Dia de vencimento (1 a 31)','due_day','number',data.settings.due_day,false)+field('Pontos por reunião','meetingPoints','number',data.settings.meetingPoints,false)+'</div><p class="form-help">O vencimento vale para novos lançamentos; em meses mais curtos, usa o último dia. Campos sem valor ficam desativados. '+trailRuleText+' O crédito aparece ao salvar a confirmação, mesmo que a trilha ainda esteja agendada. Não há benefício automático por quantidade de trilhas.</p><button class="btn" type="submit">Salvar configurações</button></form></div><div class="notice">Dados sincronizados com o Supabase. A criação e liberação de contas é feita pelo responsável técnico no painel Supabase. Check-in por QR Code ainda não implementado.</div>'}
-function render(){if(!active||!$('#content'))return;nav();$('#content').innerHTML=page==='dashboard'?dashboard():page==='birthdays'?birthdays():page==='reports'?reports():page==='settings'?settings():page==='fees'?feesPage():page==='transactions'?cashPage():page==='members'&&selectedMemberId?memberSheet():section()}
+function settings(){return head('Configurações','Personalize as regras conforme as decisões da diretoria.')+'<div class="panel"><div class="panel-head"><h2>Regras do grupo</h2></div><form onsubmit="saveSettings(event)"><div class="form-grid">'+field('Nome do grupo','name','text',data.settings.name,true,true)+field('Valor padrão da mensalidade (R$)','fee','number',data.settings.fee,false)+field('Dia de vencimento (1 a 31)','due_day','number',data.settings.due_day,false)+field('Pontos por reunião','meetingPoints','number',data.settings.meetingPoints,false)+'</div><p class="form-help">O vencimento vale para novos lançamentos; em meses mais curtos, usa o último dia. Campos sem valor ficam desativados. '+trailRuleText+' O crédito aparece ao salvar a confirmação, mesmo que a trilha ainda esteja agendada. Não há benefício automático por quantidade de trilhas.</p><button class="btn" type="submit">Salvar configurações</button></form></div><div class="notice">Dados sincronizados com o Supabase. Crie e gerencie contas de integrantes na administração de usuários. Check-in por QR Code ainda não implementado.</div>'}
+function render(){if(!active||!$('#content'))return;nav();$('#content').innerHTML=page==='dashboard'?dashboard():page==='birthdays'?birthdays():page==='reports'?reports():page==='settings'?settings():page==='fees'?feesPage():page==='transactions'?cashPage():page==='users'?usersPage():page==='account'?accountPage():page==='members'&&selectedMemberId?memberSheet():section()}
 function field(label,k,type,v='',required=true,wide=false){return '<div class="field '+(wide?'wide':'')+'"><label for="f-'+k+'">'+label+'</label>'+(type==='textarea'?'<textarea id="f-'+k+'" name="'+k+'" '+(required?'required':'')+'>'+esc(v)+'</textarea>':'<input id="f-'+k+'" name="'+k+'" type="'+type+'" value="'+esc(v)+'" '+(required?'required':'')+(k==='rider_number'?' inputmode="numeric" pattern="[0-9]+"':'')+(type==='number'?(k==='due_day'?' min="1" max="31" step="1"':k==='freeAfter'?' min="1" step="1"':k==='amount'&&page==='transactions'?' min="0.01" step="0.01"':' min="0" step="0.01"'):'')+'/>')+'</div>'}
 function select(label,k,opts,v='',required=true,wide=false){return '<div class="field '+(wide?'wide':'')+'"><label for="f-'+k+'">'+label+'</label><select id="f-'+k+'" name="'+k+'" '+(required?'required':'')+'><option value="">Selecione</option>'+opts.map(o=>{let [id,txt]=Array.isArray(o)?o:[o,o];return '<option value="'+esc(id)+'" '+(String(id)===String(v)?'selected':'')+'>'+esc(txt)+'</option>'}).join('')+'</select></div>'}
 function memSelect(o){return select('Integrante','memberId',data.members.map(m=>[m.id,m.name]),o.memberId)}
-function showDialog(title,html,save){$('#dialogTitle').textContent=title;$('#form').innerHTML=html+'<div class="dialog-foot"><button type="button" class="btn secondary" onclick="closeDialog()">Cancelar</button><button type="submit" class="btn">Salvar</button></div>';$('#form').onsubmit=async ev=>{ev.preventDefault();const form=ev.currentTarget,submit=form.querySelector('[type=submit]');submit.disabled=true;try{await save(new FormData(form))}catch(e){toast(errorMessage(e))}finally{submit.disabled=false}};$('#dialog').showModal()}
-function closeDialog(){$('#dialog').close()}
+function showDialog(title,html,save){clearUserCredentials();$('#dialogTitle').textContent=title;$('#form').innerHTML=html+'<div class="dialog-foot"><button type="button" class="btn secondary" onclick="closeDialog()">Cancelar</button><button type="submit" class="btn">Salvar</button></div>';$('#form').onsubmit=async ev=>{ev.preventDefault();const form=ev.currentTarget,submit=form.querySelector('[type=submit]');submit.disabled=true;try{await save(new FormData(form))}catch(e){toast(errorMessage(e))}finally{submit.disabled=false}};$('#dialog').showModal()}
+function closeDialog(){$('#dialog').close();clearUserCredentials()}
 
 function meetingForm(o){
  const locked=o.attendanceRecords?.some(r=>r.share_paid_at);
@@ -468,9 +590,12 @@ async function loadData(){
 async function afterMutation(message){if($('#dialog')?.open)closeDialog();try{await loadData();toast(message)}catch(e){toast('Registro gravado, mas não foi possível recarregar. Atualize a página.');}}
 async function start(){try{await loadData()}catch(e){if(!active)return;$('#content').innerHTML='<div class="panel"><h2>Não foi possível carregar o sistema</h2><p class="sub">'+esc(errorMessage(e))+'</p><p class="sub">Confira a configuração do Supabase e se as migrações foram aplicadas. Não execute o SQL inicial em um banco existente.</p><button class="btn" onclick="window.location.reload()">Tentar novamente</button></div>';}}
 const opSearch=value=>{query=value;refreshTable()};
-const globals={go,openForm,openGenerate,pay,removeItem,closeDialog,saveSettings,downloadBackup,downloadCSV,opSearch,setFeeFilter,openMeetingCosts,payMeetingShare,updateMeetingPreview,openMemberSheet,updateTrailSelection,openTrailRegistrations,editTrailRegistrations,openCashOpening,setCashFilter,cashCurrentMonth,cashAllPeriods,printCash};
+const globals={go,openForm,openGenerate,pay,removeItem,closeDialog,saveSettings,downloadBackup,downloadCSV,opSearch,setFeeFilter,openMeetingCosts,payMeetingShare,updateMeetingPreview,openMemberSheet,updateTrailSelection,openTrailRegistrations,editTrailRegistrations,openCashOpening,setCashFilter,cashCurrentMonth,cashAllPeriods,printCash,refreshUsers,setUserFilter,openUserCreate,setUserAccess,resetUserPassword,copyUserPassword,openMyPassword};
 Object.assign(window,globals);
+const dialog=$('#dialog');
+const onDialogClosed=()=>{if(!dialog?.open){clearUserCredentials();const form=$('#form');if(form?.innerHTML.includes('current-password')){form.innerHTML='';form.onsubmit=null}}};
+dialog?.addEventListener?.('close',onDialogClosed);
 
 start();
-return ()=>{active=false;for(const k of Object.keys(globals))if(window[k]===globals[k])delete window[k];}
+return ()=>{active=false;clearUserCredentials();dialog?.removeEventListener?.('close',onDialogClosed);for(const k of Object.keys(globals))if(window[k]===globals[k])delete window[k];}
 }

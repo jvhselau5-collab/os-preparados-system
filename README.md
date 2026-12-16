@@ -1,19 +1,21 @@
 # Os Preparados System
 
 Gestão interna dos Trilheiros Os Preparados — A Tropa do Sertão, São João do Sul/SC.
-Identidade provisória em preto, branco e laranja, com o visual da prévia aprovada. Não inclui o Trilhão do Sertão.
+Identidade em preto, branco e laranja com a logo oficial dos Trilheiros Os Preparados. Não inclui o Trilhão do Sertão.
 
 ## O que está nesta versão
 
-Next.js (App Router), React, Supabase Auth/PostgreSQL e Row Level Security (RLS). A versão usa o Supabase como fonte de dados, não os registros locais da prévia. Sem dados reais, credenciais, mensalidade ou pontos predefinidos.
+Next.js (App Router), React, Supabase Auth/PostgreSQL e Row Level Security (RLS). A versão usa o Supabase como fonte de dados, não os registros locais da prévia. Sem dados reais nem credenciais. A mensalidade padrão é R$ 40. Trilhas valem 60 pontos por presença confirmada ou 40 por inscrição confirmada sem presença, creditados ao salvar; pontos de reuniões são configuráveis.
 
 - Administrador: integrantes, mensalidades, caixa, trilhas, reuniões, presenças, pontos, benefícios, comunicados, aniversariantes, relatórios e configurações.
 - Integrante: cadastro próprio, mensalidades, histórico de participações, pontos, benefícios e comunicados. Não acessa o caixa geral nem os registros financeiros de outros integrantes.
-- Pagamentos de mensalidades entram automaticamente no saldo. Não repita esses pagamentos como receitas manuais.
-- Pontuação de trilhas e reuniões configurável e calculada a partir da participação em atividades realizadas. Alterar os pontos em configurações recalcula o histórico; valores manuais são independentes.
+- Financeiro: saldo inicial opcional, extrato consolidado, receitas e despesas manuais por categoria, filtros de mês/ano, resumo por categoria e fechamento calculado com exportação CSV e impressão/PDF. Mensalidades pagas entram como receita pela data de recebimento; inscrições pagas pelo grupo entram como despesa vinculada, sem duplicação. Inscrições pessoais e rateios de reuniões ficam fora do caixa. Não repita pagamentos automáticos manualmente.
+- O saldo inicial é o valor existente que ainda não consta no extrato, lançado a partir da data de referência. Não é receita. Configure-o apenas se necessário. O fechamento é calculado pelos registros atuais e não bloqueia períodos anteriores.
+- Pontuação automática ao salvar a inscrição/presença: 60 pontos ao integrante com presença confirmada, ou 40 ao inscrito sem presença (independentemente do responsável pelo pagamento), inclusive em trilhas agendadas. Não acumula 60 + 40. Trilhas canceladas ou sem inscrição/presença não pontuam. O extrato de pontos, ranking e ficha usam as confirmações salvas como fonte única; editar uma confirmação atualiza o crédito correspondente sem duplicação. A data do crédito automático exibida é a data da atividade. Os pontos de reuniões realizadas permanecem configuráveis; os lançamentos manuais são independentes. A regra atual recalcula o histórico.
 - Geração mensal sem duplicação por integrante e referência.
 - Exportação CSV, JSON e impressão/PDF pelo navegador.
-- Check-in manual pela diretoria. QR Code, criação de usuários dentro do aplicativo, recuperação de senha pelo aplicativo, sorteios automáticos, benefícios automáticos, trilha de auditoria e logo oficial ficam para a próxima etapa. Use o backup do Supabase e a recuperação de senha no painel do Supabase. O JSON exportado é uma cópia de consulta, não um restaurador automático.
+- Administração de usuários: o administrador pode criar uma conta com e-mail para cada integrante já cadastrado, bloquear/liberar o acesso e gerar uma nova senha. O integrante pode mudar a própria senha em Minha conta. As senhas geradas são exibidas apenas no resultado da operação; não são armazenadas em texto aberto pelo aplicativo. Não há envio automático de senha nem troca obrigatória no primeiro login.
+- Check-in manual pela diretoria. QR Code, recuperação de senha por e-mail no aplicativo, sorteios automáticos e trilha de auditoria ainda não estão implementados. Não há benefício automático por quantidade de trilhas, conforme regra do grupo. Use o backup do Supabase e a recuperação de senha no painel do Supabase. O JSON exportado é uma cópia de consulta, não um restaurador automático.
 
 ## 1. Criar banco no Supabase
 
@@ -25,6 +27,16 @@ Next.js (App Router), React, Supabase Auth/PostgreSQL e Row Level Security (RLS)
 6. No painel do Supabase, abra Connect (ou Project Settings > API Keys) e copie Project URL e Publishable Key. Projetos antigos podem usar anon key. Nunca use Secret Key ou service_role no frontend.
 
 **Se você já executou a primeira versão do SQL:** não execute o schema novamente. Use apenas `supabase/04_migracao_v1_sem_tesouraria.sql`. Ele remove os perfis de acesso da antiga tesouraria, preservando contas no Auth, integrantes e todos os registros financeiros. Para um banco novo, ignore essa migração.
+
+**Atualização do campo Número:** em um banco já criado, execute `supabase/05_numero_integrantes.sql` antes de publicar o frontend. A migração mantém os dados antigos de Moto no banco e cria o campo Número, opcional e composto apenas por dígitos (por exemplo, 07 ou 082). Para um banco novo, o campo já está no schema inicial.
+
+**Atualização de isenção:** execute `supabase/06_isencao_mensalidade.sql` em um banco existente, depois das migrações anteriores quando aplicáveis. Selecione Pagante ou Isento no cadastro. Novos lançamentos de isentos são registrados com situação Isento e valor zero. Registros antigos não são alterados. O cadastro de integrantes exibe somente Nome, Número, Situação, Mensalidade e Data de nascimento; telefone e observações antigos ficam preservados no banco. Em um banco novo, o schema inicial já inclui a isenção.
+
+**Mensalidades:** em banco existente execute `supabase/07_mensalidades_vencimento.sql` depois das outras migrações. O valor padrão passa para R$ 40; o vencimento ainda é opcional e deve ser definido em Configurações. As datas de vencimento são gravadas nos novos lançamentos; lançamentos históricos sem data não são marcados automaticamente como atrasados. Em meses mais curtos, o vencimento é limitado ao último dia do mês.
+
+**Rateio de reuniões:** em banco existente execute apenas `supabase/08_rateio_reunioes.sql` depois das migrações anteriores. Registre as presenças e os acompanhantes. Ative a divisão apenas quando necessário. Execute também `supabase/09_rateio_reuniao_flexivel.sql` após a migração 08: permite agendar com rateio ainda a definir, sem valor e/ou presenças. As cotas são calculadas quando houver valor positivo e presentes. A soma das cotas fecha exatamente com o custo total, inclusive arredondamentos; o rateio fica separado do caixa geral. O administrador registra a baixa de cada cota e pode desfazê-la. Se houver pagamento, os valores e as presenças não podem ser alterados até desfazer as baixas. Em reuniões com rateio, altere as presenças na reunião, não no módulo Check-in.
+
+**Inscrições de trilhas:** em banco existente, execute `supabase/10_inscricoes_trilhas.sql` depois da migração 09 e antes de atualizar o frontend. Esta edição também é compatível com a primeira edição da migração 10. Crie o evento sem valor obrigatório e depois selecione os integrantes. Para cada inscrito informe seu valor individual (em branco = a definir; zero = gratuito), pagamento pendente/pago pelo integrante/pago pelo grupo e presença. Os pagamentos pessoais só aparecem na ficha; os pagamentos pelo grupo criam uma despesa única no caixa, vinculada à inscrição. Editar ou desfazer o pagamento corrige ou remove a despesa correspondente, sem duplicação. A data da despesa é a data do registro do pagamento, preservada nas correções. Altere a despesa vinculada pela própria trilha, não no Financeiro. Ao salvar a inscrição, são atribuídos 40 pontos; ao salvar a presença, o crédito passa para 60, sem acumular, mesmo em trilha agendada. Cancelar ou remover a inscrição/presença ajusta automaticamente o crédito. Não há benefício automático por quantidade de trilhas. Cancelar evento não apaga pagamentos que efetivamente foram registrados. As presenças antigas são preservadas, e pagamentos da edição anterior sem pagador informado não criam despesas até a diretoria indicar Grupo. Inscrições não integram a dívida de mensalidades/rateios.
 
 ## 2. Rodar localmente (Windows/VS Code/Codespaces)
 
@@ -85,7 +97,7 @@ Substitua SEU-USUARIO pelo nome real da sua conta. Se Git pedir sua identidade d
    - NEXT_PUBLIC_SUPABASE_URL
    - NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
 5. Clique Deploy. Use o endereço gerado pela Vercel. Se alterar as variáveis, faça um novo deploy.
-6. No Supabase, configure Authentication > URL Configuration > Site URL para o endereço definitivo da Vercel. Este projeto usa login por senha provisionado manualmente; recuperação por e-mail no frontend não está implementada.
+6. No Supabase, configure Authentication > URL Configuration > Site URL para o endereço definitivo da Vercel. Este projeto usa login por senha provisionado pela diretoria; recuperação por e-mail no frontend não está implementada.
 7. Teste admin e integrante com contas separadas antes de cadastrar informações reais.
 
 ## 5. Criar integrante e liberar conta
@@ -98,6 +110,30 @@ Substitua SEU-USUARIO pelo nome real da sua conta. Se Git pedir sua identidade d
 
 Não distribua senhas por grupos públicos. Use senhas individuais e fortes. Atribua admin apenas a quem realmente precisa de acesso integral. As políticas de acesso no PostgreSQL são a autoridade; os controles da interface não substituem RLS.
 
+## Ficha individual do integrante
+
+Em Integrantes, clique no nome / Ver ficha. O administrador acompanha cadastro, mensalidades (inclusive em atraso e isentas), reuniões e acompanhantes, rateios pagos e pendentes, trilhas e pontos (automáticos conforme as regras vigentes e manuais). O ranking usa a mesma ordenação da aba Pontuação e ranking. O integrante acessa apenas sua própria ficha, sem posição geral quando os dados dos demais não estão disponíveis.
+
+O total pendente soma mensalidades já lançadas e cotas definidas ainda não pagas; reuniões com rateio a definir não geram cobrança. A consulta não altera pagamentos nem o caixa. As baixas continuam nos módulos Mensalidades e Reuniões. Para editar os cinco campos de cadastro use Editar cadastro.
+
+A ficha individual e a regra de pontos 60/40 utilizam as tabelas já existentes após a migração de inscrições (10). Para quem já aplicou a versão final dessa migração, a alteração de pontos não requer novo SQL. O cálculo é atualizado no ranking, no histórico de pontos (origem Automático ou Manual), na ficha e na lista de inscrições, inclusive para trilhas anteriores. Os lançamentos automáticos são derivados das confirmações persistidas, não duplicados na tabela de pontos manuais.
+
+## Atualização do financeiro (banco existente)
+
+Se você já executou todas as migrações até a 10, faça backup e execute somente `supabase/11_financeiro.sql` integralmente no SQL Editor. O saldo inicial é opcional e não altera as movimentações anteriores. Suba os arquivos atualizados para o GitHub e aguarde o deploy. Em Financeiro, escolha o período e confira o fechamento. A exportação inclui todos os registros do período escolhido, independentemente da busca ou de filtros de origem/tipo/categoria.
+
+## Administração de usuários (atualização opcional)
+
+O módulo reutiliza a tabela `profiles` e as políticas de segurança que já existem. Não precisa de nova migração SQL se você aplicou as anteriores.
+
+1. No Supabase, acesse Project Settings > API Keys > Secret keys e copie a chave secreta do projeto (começa com `sb_secret_`).
+2. Na Vercel, no projeto Os Preparados System, abra Environment Variables e adicione `SUPABASE_SECRET_KEY` com o valor da Secret key. Selecione Production (e Preview/Development apenas se necessário e seguro). Não use NEXT_PUBLIC_, não coloque a chave no GitHub, em .env.example ou no navegador.
+3. Para teste local, utilize somente `.env.local` ignorado pelo Git. Faça o deploy após configurar a variável.
+4. Entre como administrador e abra Administração de usuários. Crie um acesso para um integrante já cadastrado, confira o e-mail e copie a senha gerada para entregar diretamente ao titular. O sistema confirma o e-mail administrativamente, não envia mensagens.
+5. O integrante entra com seu e-mail e a senha fornecida, e pode alterá-la na área Minha conta. O administrador pode gerar uma nova senha sem saber a anterior ou bloquear/liberar o acesso sem apagar os registros. As contas administrativas existentes são gerenciadas no Supabase.
+
+A API usa o JWT do usuário e consulta o perfil ativo antes de usar a chave privilegiada no servidor. Perfil inativo não pode consultar dados protegidos pelas RLS. A interface revalida o perfil ao recuperar foco e a cada minuto enquanto a página está visível. Sessões antigas podem conservar dados já carregados; bloquear o acesso não apaga dados que já foram visualizados. Mudar a senha não garante revogação instantânea de todos os tokens já emitidos. Não ative cadastro público em Authentication.
+
 ## Estrutura
 
 ```
@@ -105,15 +141,25 @@ app/
   page.jsx           login e estrutura da aplicação
   layout.jsx         metadados
   globals.css        identidade visual
+  api/admin/users/route.js API protegida de administração
 src/
   dashboard.mjs      cadastros, telas e integração Supabase
+  server/admin-users.mjs regras de autorização e provisionamento no servidor
 supabase/
   01_schema.sql      banco, RLS, funções
   02_criar_admin.sql primeiro perfil autorizado
   03_liberar_usuario.sql contas individuais
   04_migracao_v1_sem_tesouraria.sql atualização opcional de banco anterior
+  05_numero_integrantes.sql atualização do campo Número
+  06_isencao_mensalidade.sql atualização de isenção de mensalidade
+  07_mensalidades_vencimento.sql filtros, valor padrão e vencimentos
+  08_rateio_reunioes.sql divisão opcional dos gastos das reuniões
+  09_rateio_reuniao_flexivel.sql agendar antes de definir gastos/presenças
+  10_inscricoes_trilhas.sql inscrições e pagamentos, separadas das presenças
+  11_financeiro.sql saldo inicial protegido e extrato consolidado
 tests/
   dashboard.test.mjs testes unitários do frontend (Supabase simulado)
+  admin-users.test.mjs testes da API de administração (Supabase simulado)
 .env.example         variáveis necessárias
 .gitignore
 package.json
