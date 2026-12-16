@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {initializeDashboard,calculateMeetingShares,calculateTrailPoints,buildPointHistory,buildCashLedger,summarizeCash,cashPaymentDate} from '../src/dashboard.mjs';
+import {initializeDashboard,calculateMeetingShares,calculateTrailPoints,buildPointHistory,buildCashLedger,summarizeCash,cashPaymentDate,buildNotifications} from '../src/dashboard.mjs';
 const tick=()=>new Promise(r=>setTimeout(r,10));
 const member={id:'00000000-0000-4000-8000-000000000001',name:'Piloto teste',status:'Ativo',rider_number:'082',fee_exempt:true,birth:'1996-01-05',phone:'Telefone antigo oculto',notes:'Observação antiga oculta'};
 const otherMember={id:'00000000-0000-4000-8000-000000000002',name:'Outro integrante',status:'Ativo',rider_number:'07'};
@@ -24,7 +24,7 @@ test('Painel de administrador calcula o caixa e mostra menus',async()=>{
  assert.match(nodes['#content'].innerHTML,/25,00/);
  assert.match(nodes['#content'].innerHTML,/40,00/);
  assert.match(nodes['#nav'].innerHTML,/Financeiro/);
- assert.equal(calls.length,10);
+ assert.equal(calls.length,11);
  window.go('members');
  assert.match(nodes['#content'].innerHTML,/Piloto teste/);
  assert.match(nodes['#content'].innerHTML,/<th>Número<\/th>/);
@@ -567,4 +567,71 @@ test('Integrante não enxerga administração e pode alterar apenas sua própria
    assert.deepEqual(authCalls,[['verify',{email:'current@example.com',password:'oldPassword'}],['update',{password:'newUniquePass!9'}]]);
    assert.equal(nodes['#form'].innerHTML,'');
  }finally{globalThis.FormData=oldFD;cleanup()}
+});
+
+test('Notificações automáticas respeitam prazo, situação de cobrança e privacidade',()=>{
+ const a={id:member.id,name:'Piloto teste',status:'Ativo',birth:'1996-12-19'};
+ const b={id:otherMember.id,name:'Outro integrante',status:'Ativo',birth:'1994-12-16'};
+ const fixture={members:[a,b],fees:[
+  {id:'late-own',memberId:a.id,month:'2026-11',amount:40,status:'Pendente',due_date:'2026-11-10'},
+  {id:'due-own',memberId:a.id,month:'2026-12',amount:40,status:'Pendente',due_date:'2026-12-16'},
+  {id:'paid',memberId:a.id,month:'2026-12',amount:40,status:'Pago',due_date:'2026-12-16'},
+  {id:'exempt',memberId:b.id,month:'2026-12',amount:0,status:'Isento',due_date:'2026-12-16'},
+  {id:'late-other',memberId:b.id,month:'2026-12',amount:40,status:'Pendente',due_date:'2026-12-10'},
+  {id:'future',memberId:a.id,month:'2027-01',amount:40,status:'Pendente',due_date:'2027-01-10'},
+  {id:'no-due',memberId:a.id,month:'2026-10',amount:40,status:'Pendente'}
+ ],activities:[
+  {id:'meeting',kind:'meetings',title:'Reunião hoje',date:'2026-12-16',status:'Agendada'},
+  {id:'trail',kind:'trails',title:'Trilha próxima',date:'2026-12-22',status:'Agendada'},
+  {id:'cancelled',kind:'trails',title:'Cancelada',date:'2026-12-17',status:'Cancelada'},
+  {id:'far',kind:'trails',title:'Futura',date:'2026-12-30',status:'Agendada'}
+ ],announcements:[
+  {id:'news',title:'Aviso',message:'Recado',date:'2026-12-15'},
+  {id:'old',title:'Antigo',message:'Recado anterior',date:'2026-10-01'},
+  {id:'future-news',title:'Futuro',message:'Recado agendado',date:'2026-12-17'}
+ ]};
+ const admin=buildNotifications(fixture,{role:'admin'},'2026-12-16');
+ const own=buildNotifications(fixture,{role:'member',memberId:a.id},'2026-12-16');
+ assert.equal(admin.length,9);
+ assert.equal(own.length,7);
+ assert.ok(admin.some(n=>n.key.startsWith('fee:late-other')));
+ assert.ok(admin.some(n=>n.type==='birthdays'&&n.message.includes(b.name)));
+ assert.ok(!own.some(n=>n.message.includes(b.name)||n.key.startsWith('fee:late-other')));
+ assert.ok(own.some(n=>n.title==='Mensalidade vence hoje'));
+ assert.ok(own.some(n=>n.title==='Mensalidade pendente'));
+ assert.ok(own.some(n=>n.title==='Reunião hoje'));
+ assert.ok(own.some(n=>n.title==='Trilha nos próximos dias'));
+ assert.ok(own.some(n=>n.title==='Aniversário próximo'));
+ assert.ok(own.some(n=>n.type==='announcements'));
+ assert.ok(!admin.some(n=>/fee:paid|fee:exempt|fee:future|activity:cancelled|activity:far|announcement:old|announcement:future-news/.test(n.key)));
+ const tomorrow=buildNotifications(fixture,{role:'member',memberId:a.id},'2026-12-17');
+ assert.ok(tomorrow.some(n=>n.key.startsWith('fee:due-own:late:')));
+ assert.ok(!tomorrow.some(n=>n.key.startsWith('activity:meeting')));
+});
+test('Aniversários incluem virada do ano e 29 de fevereiro em ano não bissexto',()=>{
+ const f={members:[{id:member.id,status:'Ativo',name:'Janeiro',birth:'1996-01-02'},{id:otherMember.id,status:'Ativo',name:'Fevereiro',birth:'1996-02-29'}]};
+ assert.equal(buildNotifications(f,{role:'admin'},'2026-12-29')[0].date,'2027-01-02');
+ assert.equal(buildNotifications(f,{role:'admin'},'2027-02-28')[0].date,'2027-02-28');
+});
+test('Central mostra contador, marca avisos lidos por RPC e mantém estado no recarregamento',async()=>{
+ const day=cashPaymentDate(new Date());
+ const fixture={...tables,fees:[],activities:[],announcements:[{id:'current-notice',title:'Comunicado atual',message:'Mensagem <segura>',date:day}],members:[],notification_reads:[]};
+ const {nodes,cleanup,rpcCalls}=bootstrap('admin',fixture,(name,args,f)=>{
+  if(name==='mark_notifications_read')f.notification_reads.push(...args.p_keys.map(notice_key=>({notice_key})));
+ });
+ await tick();
+ assert.match(nodes['#nav'].innerHTML,/Notificações/);
+ assert.equal(nodes['#notice-badge'].textContent,'1');
+ window.go('notifications');await tick();
+ assert.match(nodes['#content'].innerHTML,/Comunicado atual/);
+ assert.match(nodes['#content'].innerHTML,/Mensagem &lt;segura&gt;/);
+ assert.doesNotMatch(nodes['#content'].innerHTML,/Mensagem <segura>/);
+ await window.markAllNotices();
+ assert.deepEqual(rpcCalls.at(-1),{name:'mark_notifications_read',args:{p_keys:['announcement:current-notice:'+day]}});
+ assert.equal(nodes['#notice-badge'].hidden,true);
+ await window.refreshNotifications();
+ assert.equal(nodes['#notice-badge'].textContent,'0');
+ window.setNoticeFilter('read','unread');
+ assert.match(nodes['#content'].innerHTML,/Nenhum aviso encontrado/);
+ cleanup();
 });

@@ -14,6 +14,7 @@ Next.js (App Router), React, Supabase Auth/PostgreSQL e Row Level Security (RLS)
 - Pontuação automática ao salvar a inscrição/presença: 60 pontos ao integrante com presença confirmada, ou 40 ao inscrito sem presença (independentemente do responsável pelo pagamento), inclusive em trilhas agendadas. Não acumula 60 + 40. Trilhas canceladas ou sem inscrição/presença não pontuam. O extrato de pontos, ranking e ficha usam as confirmações salvas como fonte única; editar uma confirmação atualiza o crédito correspondente sem duplicação. A data do crédito automático exibida é a data da atividade. Os pontos de reuniões realizadas permanecem configuráveis; os lançamentos manuais são independentes. A regra atual recalcula o histórico.
 - Geração mensal sem duplicação por integrante e referência.
 - Exportação CSV, JSON e impressão/PDF pelo navegador.
+- Notificações: central com contador de não lidas, filtros e leitura sincronizada por conta. Lembretes de mensalidades a vencer até 7 dias, atrasadas e pendentes sem vencimento definido; trilhas/reuniões agendadas e aniversários nos próximos 7 dias; comunicados dos últimos 30 dias. Atualiza com o sistema aberto, ao recuperar foco e após alterações. Administradores veem cobranças e aniversários de todos; integrantes veem seus próprios dados, atividades e comunicados gerais. Aniversários de 29/02 são lembrados em 28/02 nos anos não bissextos. Não há entrega por WhatsApp, e-mail ou push.
 - Administração de usuários: o administrador pode criar uma conta com e-mail para cada integrante já cadastrado, bloquear/liberar o acesso e gerar uma nova senha. O integrante pode mudar a própria senha em Minha conta. As senhas geradas são exibidas apenas no resultado da operação; não são armazenadas em texto aberto pelo aplicativo. Não há envio automático de senha nem troca obrigatória no primeiro login.
 - Check-in manual pela diretoria. QR Code, recuperação de senha por e-mail no aplicativo, sorteios automáticos e trilha de auditoria ainda não estão implementados. Não há benefício automático por quantidade de trilhas, conforme regra do grupo. Use o backup do Supabase e a recuperação de senha no painel do Supabase. O JSON exportado é uma cópia de consulta, não um restaurador automático.
 
@@ -134,6 +135,10 @@ O módulo reutiliza a tabela `profiles` e as políticas de segurança que já ex
 
 A API usa o JWT do usuário e consulta o perfil ativo antes de usar a chave privilegiada no servidor. Perfil inativo não pode consultar dados protegidos pelas RLS. A interface revalida o perfil ao recuperar foco e a cada minuto enquanto a página está visível. Sessões antigas podem conservar dados já carregados; bloquear o acesso não apaga dados que já foram visualizados. Mudar a senha não garante revogação instantânea de todos os tokens já emitidos. Não ative cadastro público em Authentication.
 
+## Atualização de notificações (banco existente)
+
+Se já aplicou todas as migrações até a 11, execute somente `supabase/12_notificacoes.sql` no SQL Editor (até commit). A migração grava somente os marcadores de leitura de cada usuário, com RLS, sem duplicar as informações dos cadastros ou enviar mensagens externas. Faça o deploy do código atualizado e abra **Notificações** pelo sino ou menu. Teste com contas de administrador e integrante. A central usa os registros atuais: avisos resolvidos ou atividades passadas deixam de aparecer, mas os marcadores de leitura continuam armazenados.
+
 ## Estrutura
 
 ```
@@ -157,6 +162,7 @@ supabase/
   09_rateio_reuniao_flexivel.sql agendar antes de definir gastos/presenças
   10_inscricoes_trilhas.sql inscrições e pagamentos, separadas das presenças
   11_financeiro.sql saldo inicial protegido e extrato consolidado
+  12_notificacoes.sql marcadores pessoais de leitura e função de baixa
 tests/
   dashboard.test.mjs testes unitários do frontend (Supabase simulado)
   admin-users.test.mjs testes da API de administração (Supabase simulado)
