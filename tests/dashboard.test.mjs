@@ -1,17 +1,23 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {initializeDashboard} from '../src/dashboard.mjs';
+import {initializeDashboard,calculateMeetingShares} from '../src/dashboard.mjs';
 const tick=()=>new Promise(r=>setTimeout(r,10));
-const member={id:'00000000-0000-4000-8000-000000000001',name:'Piloto teste',status:'Ativo'};
-const tables={members:[member],fees:[{id:'fee',memberId:member.id,amount:40,status:'Pago',month:'2026-12',paid_at:new Date().toISOString()}],transactions:[{id:'tx',type:'Despesa',amount:15}],activities:[],attendance:[],points:[],benefits:[],announcements:[],settings:[{id:1,name:'Trilheiros Os Preparados'}]};
-function bootstrap(role){
+const member={id:'00000000-0000-4000-8000-000000000001',name:'Piloto teste',status:'Ativo',rider_number:'082',fee_exempt:true,birth:'1996-01-05',phone:'Telefone antigo oculto',notes:'Observação antiga oculta'};
+const otherMember={id:'00000000-0000-4000-8000-000000000002',name:'Outro integrante',status:'Ativo',rider_number:'07'};
+const meeting={id:'00000000-0000-4000-8000-000000000010',kind:'meetings',title:'Reunião de teste',date:'2020-01-10',status:'Realizada',split_enabled:true,split_total:100};
+const draftMeeting={id:'00000000-0000-4000-8000-000000000011',kind:'meetings',title:'Reunião a definir',date:'2026-12-20',status:'Agendada',split_enabled:true,split_total:450};
+const draftWithPeople={id:'00000000-0000-4000-8000-000000000012',kind:'meetings',title:'Reunião sem valor',date:'2026-12-20',status:'Agendada',split_enabled:true,split_total:0};
+const meetingAttendance=[{id:'a1',activity:meeting.id,memberId:member.id,date:meeting.date,guest_count:1,share_amount:66.67,share_paid_at:'2020-01-10T15:00:00Z'},{id:'a2',activity:meeting.id,memberId:otherMember.id,date:meeting.date,guest_count:0,share_amount:33.33,share_paid_at:null},{id:'a3',activity:draftWithPeople.id,memberId:member.id,date:draftWithPeople.date,guest_count:1,share_amount:0,share_paid_at:null}];
+const now=new Date(), currentMonth=now.getFullYear()+'-'+String(now.getMonth()+1).padStart(2,'0');
+const tables={members:[member,otherMember],fees:[{id:'fee',memberId:member.id,amount:40,status:'Pago',month:currentMonth,paid_at:new Date().toISOString()},{id:'late',memberId:member.id,amount:40,status:'Pendente',month:'2020-01',due_date:'2020-01-10'},{id:'ex',memberId:member.id,amount:0,status:'Isento',month:'2020-02'},{id:'pending',memberId:member.id,amount:40,status:'Pendente',month:'2020-03',due_date:null}],transactions:[{id:'tx',type:'Despesa',amount:15}],activities:[meeting,draftMeeting,draftWithPeople],attendance:meetingAttendance,points:[],benefits:[],announcements:[],settings:[{id:1,name:'Trilheiros Os Preparados',fee:40,due_day:10}]};
+function bootstrap(role,fixture=tables){
  const nodes={};
- globalThis.document={querySelector(sel){return nodes[sel]??=({innerHTML:'',textContent:'',classList:{remove(){}},hidden:true})}};
+ globalThis.document={querySelector(sel){return nodes[sel]??=({innerHTML:'',textContent:'',classList:{remove(){}},hidden:true,showModal(){},close(){}})}};
  globalThis.window={scrollTo(){}};
- const calls=[];
- const mock={from(t){calls.push(t);return{select(){return this},order(){return this},range(){return Promise.resolve({data: role==='member'&&t==='transactions'?[]:tables[t]||[],error:null})}}}};
+ const calls=[],rpcCalls=[];
+ const mock={rpc(name,args){rpcCalls.push({name,args});return Promise.resolve({data:args.p_id,error:null})},from(t){calls.push(t);return{select(){return this},order(){return this},range(){return Promise.resolve({data: role==='member'&&t==='transactions'?[]:role==='member'&&t==='members'?fixture.members.filter(m=>m.id===member.id):role==='member'&&['attendance','fees','points','benefits'].includes(t)?fixture[t].filter(a=>a.memberId===member.id):fixture[t]||[],error:null})}}}};
  const cleanup=initializeDashboard(mock,{role,memberId:member.id,display_name:member.name});
- return {nodes,calls,cleanup};
+ return {nodes,calls,cleanup,rpcCalls};
 }
 test('Painel de administrador calcula o caixa e mostra menus',async()=>{
  const {nodes,calls,cleanup}=bootstrap('admin');await tick();
@@ -21,6 +27,29 @@ test('Painel de administrador calcula o caixa e mostra menus',async()=>{
  assert.equal(calls.length,9);
  window.go('members');
  assert.match(nodes['#content'].innerHTML,/Piloto teste/);
+ assert.match(nodes['#content'].innerHTML,/<th>Número<\/th>/);
+ assert.match(nodes['#content'].innerHTML,/<td>082<\/td>/);
+ assert.match(nodes['#content'].innerHTML,/<th>Mensalidade<\/th>/);
+ assert.match(nodes['#content'].innerHTML,/>Isento<\/span>/);
+ assert.doesNotMatch(nodes['#content'].innerHTML,/<th>Moto<\/th>|Telefone antigo oculto|Observação antiga oculta/);
+ assert.deepEqual([...nodes['#content'].innerHTML.matchAll(/<th>(.*?)<\/th>/g)].map(x=>x[1]),['Nome','Número','Situação','Mensalidade','Data de nascimento','Ações']);
+ assert.match(nodes['#content'].innerHTML,/05\/01\/1996/);
+ window.openForm('members', member.id);
+ assert.match(nodes['#form'].innerHTML,/<label for="f-rider_number">Número<\/label>/);
+ assert.match(nodes['#form'].innerHTML,/name="rider_number" type="text" value="082"/);
+ assert.match(nodes['#form'].innerHTML,/inputmode="numeric" pattern="\[0-9\]\+"/);
+ assert.doesNotMatch(nodes['#form'].innerHTML,/motorcycle/);
+ assert.match(nodes['#form'].innerHTML,/name="fee_exempt"/);
+ assert.match(nodes['#form'].innerHTML,/value="true" selected>Isento/);
+ assert.deepEqual([...nodes['#form'].innerHTML.matchAll(/<label for="f-(.*?)">(.*?)<\/label>/g)].map(x=>x[2]),['Nome','Número','Situação','Mensalidade','Data de nascimento']);
+ assert.doesNotMatch(nodes['#form'].innerHTML,/name="phone"|name="notes"/);
+ window.openForm('members');
+ assert.match(nodes['#form'].innerHTML,/name="rider_number" type="text" value=""/);
+ assert.match(nodes['#form'].innerHTML,/value="false" selected>Pagante/);
+ window.openForm('fees');
+ assert.match(nodes['#form'].innerHTML,/Piloto teste \(Isento\)/);
+ window.openGenerate();
+ assert.match(nodes['#form'].innerHTML,/Isentos serão registrados com valor zero/);
  cleanup();
 });
 test('Integrante vê área pessoal, sem caixa ou ações de edição',async()=>{
@@ -33,5 +62,183 @@ test('Integrante vê área pessoal, sem caixa ou ações de edição',async()=>{
  assert.doesNotMatch(nodes['#content'].innerHTML,/Lançar mensalidade|Dar baixa|Excluir|Editar/);
  window.go('transactions');
  assert.match(nodes['#content'].innerHTML,/Minhas mensalidades/);
+ cleanup();
+});
+
+test('Mensalidades filtra referência, situação e histórico sem alterar totais',async()=>{
+ const {nodes,cleanup}=bootstrap('admin');await tick();
+ window.go('fees');
+ assert.match(nodes['#content'].innerHTML,/Mês de referência/);
+ assert.match(nodes['#content'].innerHTML,/<td>40,00|R\$\s*40,00/);
+ assert.doesNotMatch(nodes['#content'].innerHTML,/10\/01\/2020/);
+ window.setFeeFilter('month','');
+ assert.match(nodes['#content'].innerHTML,/10\/01\/2020/);
+ assert.match(nodes['#content'].innerHTML,/>Em atraso<\/span>/);
+ assert.match(nodes['#content'].innerHTML,/80,00/);
+ assert.match(nodes['#content'].innerHTML,/>Isento<\/span>/);
+ window.setFeeFilter('status','Em atraso');
+ assert.match(nodes['#content'].innerHTML,/10\/01\/2020/);
+ assert.doesNotMatch(nodes['#content'].innerHTML,/>Isento<\/span>/);
+ assert.match(nodes['#content'].innerHTML,/80,00/);
+ window.setFeeFilter('status','Pendente');
+ assert.doesNotMatch(nodes['#content'].innerHTML,/10\/01\/2020/);
+ assert.match(nodes['#content'].innerHTML,/>Pendente<\/span>/);
+ window.setFeeFilter('month','2020-02');
+ assert.match(nodes['#content'].innerHTML,/Nenhuma mensalidade encontrada/);
+ window.setFeeFilter('status','');
+ assert.match(nodes['#content'].innerHTML,/>Isento<\/span>/);
+ window.openGenerate();
+ assert.match(nodes['#form'].innerHTML,/name="month" type="month" value="2020-02"/);
+ assert.match(nodes['#form'].innerHTML,/name="amount" type="number" value="40"/);
+ window.go('settings');
+ assert.match(nodes['#content'].innerHTML,/name="due_day" type="number" value="10"/);
+ assert.match(nodes['#content'].innerHTML,/max="31" step="1"/);
+ cleanup();
+});
+
+test('Rateio por pessoa preserva os centavos e dá duas cotas com um acompanhante',()=>{
+ const result=calculateMeetingShares(100,[{member_id:otherMember.id,guests:0},{member_id:member.id,guests:1}]);
+ assert.equal(result.people,3);
+ assert.deepEqual(result.shares.map(r=>r.cents),[6667,3333]);
+ assert.equal(result.shares.reduce((n,r)=>n+r.cents,0),10000);
+ const small=calculateMeetingShares(0.01,[{member_id:member.id,guests:1},{member_id:otherMember.id,guests:0}]);
+ assert.equal(small.shares.reduce((n,r)=>n+r.cents,0),1);
+ assert.throws(()=>calculateMeetingShares(100,[{member_id:member.id,guests:-1}]));
+ assert.throws(()=>calculateMeetingShares(100,[{member_id:member.id,guests:0},{member_id:member.id,guests:0}]));
+});
+test('Admin vê rateio, acompanhantes, saldo e ação de baixa',async()=>{
+ const {nodes,cleanup}=bootstrap('admin');await tick();
+ window.go('meetings');
+ assert.match(nodes['#content'].innerHTML,/<th>Pessoas<\/th>/);
+ assert.match(nodes['#content'].innerHTML,/33,33/);
+ window.openForm('meetings',meeting.id);
+ assert.match(nodes['#form'].innerHTML,/Dividir gastos/);
+ assert.match(nodes['#form'].innerHTML,/name="split_total" type="number".*value="100"/);
+ assert.match(nodes['#form'].innerHTML,/name="guests_00000000-0000-4000-8000-000000000001".*value="1"/);
+ assert.match(nodes['#form'].innerHTML,/Há cotas pagas/);
+ window.openMeetingCosts(meeting.id);
+ assert.match(nodes['#form'].innerHTML,/66,67/);
+ assert.match(nodes['#form'].innerHTML,/33,33/);
+ assert.match(nodes['#form'].innerHTML,/Desfazer baixa/);
+ assert.match(nodes['#form'].innerHTML,/Dar baixa/);
+ assert.match(nodes['#form'].innerHTML,/separados do caixa geral/);
+ window.go('transactions');
+ assert.match(nodes['#content'].innerHTML,/25,00/);
+ assert.doesNotMatch(nodes['#content'].innerHTML,/66,67|33,33/);
+ cleanup();
+});
+test('Integrante vê só a própria cota, sem poder baixar o pagamento',async()=>{
+ const {nodes,cleanup}=bootstrap('member');await tick();
+ window.go('meetings');
+ assert.match(nodes['#content'].innerHTML,/Minha cota/);
+ assert.match(nodes['#content'].innerHTML,/66,67/);
+ assert.match(nodes['#content'].innerHTML,/>Pago<\/span>/);
+ assert.doesNotMatch(nodes['#content'].innerHTML,/33,33|Dar baixa|Outro integrante/);
+ cleanup();
+});
+
+test('Reunião com rateio pode ser salva incompleta e editada depois',async()=>{
+ const {nodes,cleanup,rpcCalls}=bootstrap('admin');await tick();
+ window.go('meetings');
+ assert.match(nodes['#content'].innerHTML,/>A definir<\/span>/);
+ assert.match(nodes['#content'].innerHTML,/Completar rateio/);
+ window.openForm('meetings',draftMeeting.id);
+ assert.match(nodes['#form'].innerHTML,/name="split_total" type="number".*value="450"/);
+ window.openMeetingCosts(draftMeeting.id);
+ assert.match(nodes['#form'].innerHTML,/Rateio a definir/);
+ assert.doesNotMatch(nodes['#form'].innerHTML,/Dar baixa/);
+ window.openForm('meetings');
+ assert.match(nodes['#form'].innerHTML,/Valor total dos gastos \(R\$\) — opcional/);
+ const NativeFormData=globalThis.FormData;
+ try {
+  for(const testCase of [{amount:'',people:false},{amount:'450',people:false},{amount:'',people:true}]){
+   window.openForm('meetings');
+   const fd=new NativeFormData();
+   for(const [k,v] of Object.entries({title:'Agendamento',date:'2026-12-20',status:'Agendada',split_enabled:'true',split_total:testCase.amount}))fd.append(k,v);
+   if(testCase.people){fd.append('attendees',member.id);fd.append('guests_'+member.id,'1')}
+   globalThis.FormData=function(){return fd};
+   await nodes['#form'].onsubmit({preventDefault(){},currentTarget:{querySelector(){return {disabled:false}}}});
+   const call=rpcCalls.at(-1);
+   assert.equal(call.name,'save_meeting');
+   assert.equal(call.args.p_split_enabled,true);
+   assert.equal(call.args.p_split_total,Number(testCase.amount||0));
+   assert.equal(call.args.p_attendees.length,testCase.people?1:0);
+  }
+ }finally{globalThis.FormData=NativeFormData;cleanup()}
+});
+
+const extraMeeting={id:'meeting-extra',kind:'meetings',title:'Reunião com cota pendente',date:'2020-03-10',status:'Realizada',split_enabled:true,split_total:20};
+const freeMeeting={id:'meeting-free',kind:'meetings',title:'Reunião sem cobrança',date:'2020-04-10',status:'Realizada',split_enabled:false,split_total:0};
+const trail={id:'trail-test',kind:'trails',title:'Trilha de teste',date:'2020-02-02',status:'Realizada',location:'São João do Sul'};
+const otherTrail={id:'trail-other',kind:'trails',title:'Trilha exclusiva de outro membro',date:'2020-03-01',status:'Realizada'};
+const sheetFixture={
+ ...tables,
+ fees:[...tables.fees,{id:'other-fee',memberId:otherMember.id,amount:999,status:'Pendente',month:'2020-01'}],
+ activities:[...tables.activities,extraMeeting,freeMeeting,trail,otherTrail],
+ attendance:[...meetingAttendance,
+  {id:'a4',activity:extraMeeting.id,memberId:member.id,date:extraMeeting.date,share_amount:20,guest_count:0,share_paid_at:null},
+  {id:'a5',activity:freeMeeting.id,memberId:member.id,date:freeMeeting.date,share_amount:0,guest_count:0,share_paid_at:null},
+  {id:'a6',activity:trail.id,memberId:member.id,date:trail.date},
+  {id:'a7',activity:otherTrail.id,memberId:otherMember.id,date:otherTrail.date}],
+ points:[{id:'pt1',memberId:member.id,title:'Limpeza de trilha',date:'2020-02-01',value:25},{id:'pt2',memberId:otherMember.id,title:'Pontos privados',date:'2020-02-01',value:999}],
+ settings:[{...tables.settings[0],trailPoints:100,meetingPoints:50}]
+};
+
+test('Ficha individual soma somente os débitos do integrante e separa rateios de mensalidades',async()=>{
+ const {nodes,cleanup}=bootstrap('admin',sheetFixture);await tick();
+ window.go('members');
+ assert.match(nodes['#content'].innerHTML,/Ver ficha/);
+ window.openMemberSheet(member.id);
+ const html=nodes['#content'].innerHTML;
+ assert.match(html,/Ficha do integrante/);
+ assert.match(html,/Piloto teste/);
+ assert.match(html,/>082<\/strong>/);
+ assert.match(html,/05\/01\/1996/);
+ assert.match(html,/Total pendente<\/div><strong class="red">R\$\s*100,00/);
+ assert.match(html,/Mensalidades pendentes<\/div><strong class="">R\$\s*80,00/);
+ assert.match(html,/Rateios pendentes<\/div><strong class="">R\$\s*20,00/);
+ assert.match(html,/Rateios pagos<\/div><strong class="green">R\$\s*66,67/);
+ assert.match(html,/Mensalidades pagas<\/div><strong class="green">R\$\s*40,00/);
+ assert.match(html,/Reunião sem valor/);
+ assert.match(html,/A definir/);
+ assert.match(html,/Sem rateio/);
+ assert.match(html,/Trilha de teste/);
+ assert.match(html,/Limpeza de trilha/);
+ assert.match(html,/Pontuação<\/div><strong class="">275<\/strong>/);
+ assert.match(html,/#2 no ranking geral/);
+ assert.doesNotMatch(html,/999,00|Outro integrante|Pontos privados|Trilha exclusiva|Observação antiga oculta|Telefone antigo oculto/);
+ window.openForm('members',member.id);
+ assert.match(nodes['#form'].innerHTML,/value="082"/);
+ window.go('members');
+ assert.match(nodes['#content'].innerHTML,/Ver ficha/);
+ assert.doesNotMatch(nodes['#content'].innerHTML,/Total pendente/);
+ window.openMemberSheet(otherMember.id);
+ assert.match(nodes['#content'].innerHTML,/Outro integrante/);
+ assert.match(nodes['#content'].innerHTML,/999,00/);
+ cleanup();
+});
+
+test('Ficha pessoal não permite escolher outro integrante nem exibe posição não verificável no ranking',async()=>{
+ const {nodes,cleanup}=bootstrap('member',sheetFixture);await tick();
+ window.go('members');
+ window.openMemberSheet(member.id);
+ const html=nodes['#content'].innerHTML;
+ assert.match(html,/Minha ficha/);
+ assert.match(html,/100,00/);
+ assert.doesNotMatch(html,/Editar cadastro|no ranking geral|Outro integrante|999,00|Pontos privados/);
+ window.openMemberSheet(otherMember.id);
+ assert.equal(nodes['#content'].innerHTML,html);
+ cleanup();
+});
+
+test('Ficha com cadastro novo exibe histórico vazio e total zerado',async()=>{
+ const {nodes,cleanup}=bootstrap('admin',{...tables,members:[{...member,fee_exempt:false}],fees:[],attendance:[],activities:[],points:[]});await tick();
+ window.openMemberSheet(member.id);
+ const html=nodes['#content'].innerHTML;
+ assert.match(html,/Total pendente<\/div><strong class="green">R\$\s*0,00/);
+ assert.match(html,/Sem mensalidades registradas/);
+ assert.match(html,/Sem presenças em reuniões/);
+ assert.match(html,/Sem presenças em trilhas/);
+ assert.match(html,/Pontuação<\/div><strong class="">0<\/strong>/);
  cleanup();
 });

@@ -24,3 +24,20 @@
 .meeting-attendee input:disabled{opacity:.45}
 .meeting-preview-row{display:flex;justify-content:space-between;align-items:center;gap:8px;border-top:1px solid var(--line);padding:8px 0;overflow-wrap:anywhere;font-size:13px}
 #meeting-total-field[hidden]{display:none}
+
+/* Ficha individual de integrante */
+.btn.member-sheet-link{background:none;color:var(--text);padding:0;display:flex;flex-direction:column;align-items:flex-start;gap:3px;text-align:left;white-space:normal}
+.btn.member-sheet-link small{color:var(--accent);font-size:12px;font-weight:550}
+.btn.member-sheet-link:hover{color:var(--accent)}
+.member-sheet-profile{display:flex;align-items:center;gap:20px;margin-bottom:20px}
+.member-sheet-number{display:flex;flex-direction:column;justify-content:center;align-items:center;min-width:96px;max-width:45%;min-height:96px;padding:12px;background:#35251b;border:1px solid #57361e;color:var(--accent);border-radius:10px}
+.member-sheet-number small{font-size:12px;color:#f0b58c;font-weight:650}
+.member-sheet-number strong{font-size:clamp(24px,4vw,36px);line-height:1.3;overflow-wrap:anywhere}
+.member-sheet-identity{min-width:0}
+.member-sheet-identity h2{font-size:clamp(20px,3vw,27px);overflow-wrap:anywhere}
+.member-sheet-tags{display:flex;gap:7px;flex-wrap:wrap;margin:10px 0}
+.member-sheet-stats{grid-template-columns:repeat(auto-fit,minmax(min(205px,100%),1fr))}
+.member-sheet-stats .metric strong{white-space:normal;overflow-wrap:anywhere}
+.member-sheet-section{margin-bottom:18px}
+.member-sheet-section .panel-head{flex-wrap:wrap}
+@media(max-width:700px){.member-sheet-profile{gap:12px}.member-sheet-number{min-width:77px;min-height:77px}.member-sheet-stats{grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr))}.member-sheet-stats .metric-icon{display:none}}
