@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {initializeDashboard,calculateMeetingShares} from '../src/dashboard.mjs';
+import {initializeDashboard,calculateMeetingShares,calculateTrailPoints,buildPointHistory} from '../src/dashboard.mjs';
 const tick=()=>new Promise(r=>setTimeout(r,10));
 const member={id:'00000000-0000-4000-8000-000000000001',name:'Piloto teste',status:'Ativo',rider_number:'082',fee_exempt:true,birth:'1996-01-05',phone:'Telefone antigo oculto',notes:'Observação antiga oculta'};
 const otherMember={id:'00000000-0000-4000-8000-000000000002',name:'Outro integrante',status:'Ativo',rider_number:'07'};
@@ -9,13 +9,13 @@ const draftMeeting={id:'00000000-0000-4000-8000-000000000011',kind:'meetings',ti
 const draftWithPeople={id:'00000000-0000-4000-8000-000000000012',kind:'meetings',title:'Reunião sem valor',date:'2026-12-20',status:'Agendada',split_enabled:true,split_total:0};
 const meetingAttendance=[{id:'a1',activity:meeting.id,memberId:member.id,date:meeting.date,guest_count:1,share_amount:66.67,share_paid_at:'2020-01-10T15:00:00Z'},{id:'a2',activity:meeting.id,memberId:otherMember.id,date:meeting.date,guest_count:0,share_amount:33.33,share_paid_at:null},{id:'a3',activity:draftWithPeople.id,memberId:member.id,date:draftWithPeople.date,guest_count:1,share_amount:0,share_paid_at:null}];
 const now=new Date(), currentMonth=now.getFullYear()+'-'+String(now.getMonth()+1).padStart(2,'0');
-const tables={members:[member,otherMember],fees:[{id:'fee',memberId:member.id,amount:40,status:'Pago',month:currentMonth,paid_at:new Date().toISOString()},{id:'late',memberId:member.id,amount:40,status:'Pendente',month:'2020-01',due_date:'2020-01-10'},{id:'ex',memberId:member.id,amount:0,status:'Isento',month:'2020-02'},{id:'pending',memberId:member.id,amount:40,status:'Pendente',month:'2020-03',due_date:null}],transactions:[{id:'tx',type:'Despesa',amount:15}],activities:[meeting,draftMeeting,draftWithPeople],attendance:meetingAttendance,points:[],benefits:[],announcements:[],settings:[{id:1,name:'Trilheiros Os Preparados',fee:40,due_day:10}]};
-function bootstrap(role,fixture=tables){
+const tables={trail_registrations:[],members:[member,otherMember],fees:[{id:'fee',memberId:member.id,amount:40,status:'Pago',month:currentMonth,paid_at:new Date().toISOString()},{id:'late',memberId:member.id,amount:40,status:'Pendente',month:'2020-01',due_date:'2020-01-10'},{id:'ex',memberId:member.id,amount:0,status:'Isento',month:'2020-02'},{id:'pending',memberId:member.id,amount:40,status:'Pendente',month:'2020-03',due_date:null}],transactions:[{id:'tx',type:'Despesa',amount:15}],activities:[meeting,draftMeeting,draftWithPeople],attendance:meetingAttendance,points:[],benefits:[],announcements:[],settings:[{id:1,name:'Trilheiros Os Preparados',fee:40,due_day:10}]};
+function bootstrap(role,fixture=tables,onRpc=null){
  const nodes={};
  globalThis.document={querySelector(sel){return nodes[sel]??=({innerHTML:'',textContent:'',classList:{remove(){}},hidden:true,showModal(){},close(){}})}};
  globalThis.window={scrollTo(){}};
  const calls=[],rpcCalls=[];
- const mock={rpc(name,args){rpcCalls.push({name,args});return Promise.resolve({data:args.p_id,error:null})},from(t){calls.push(t);return{select(){return this},order(){return this},range(){return Promise.resolve({data: role==='member'&&t==='transactions'?[]:role==='member'&&t==='members'?fixture.members.filter(m=>m.id===member.id):role==='member'&&['attendance','fees','points','benefits'].includes(t)?fixture[t].filter(a=>a.memberId===member.id):fixture[t]||[],error:null})}}}};
+ const mock={rpc(name,args){rpcCalls.push({name,args});onRpc?.(name,args,fixture);return Promise.resolve({data:args.p_id,error:null})},from(t){calls.push(t);return{select(){return this},order(){return this},range(){return Promise.resolve({data: role==='member'&&t==='transactions'?[]:role==='member'&&t==='members'?fixture.members.filter(m=>m.id===member.id):role==='member'&&['attendance','fees','points','benefits','trail_registrations'].includes(t)?(fixture[t]||[]).filter(a=>a.memberId===member.id):fixture[t]||[],error:null})}}}};
  const cleanup=initializeDashboard(mock,{role,memberId:member.id,display_name:member.name});
  return {nodes,calls,cleanup,rpcCalls};
 }
@@ -24,7 +24,7 @@ test('Painel de administrador calcula o caixa e mostra menus',async()=>{
  assert.match(nodes['#content'].innerHTML,/25,00/);
  assert.match(nodes['#content'].innerHTML,/40,00/);
  assert.match(nodes['#nav'].innerHTML,/Financeiro/);
- assert.equal(calls.length,9);
+ assert.equal(calls.length,10);
  window.go('members');
  assert.match(nodes['#content'].innerHTML,/Piloto teste/);
  assert.match(nodes['#content'].innerHTML,/<th>Número<\/th>/);
@@ -175,6 +175,7 @@ const sheetFixture={
  ...tables,
  fees:[...tables.fees,{id:'other-fee',memberId:otherMember.id,amount:999,status:'Pendente',month:'2020-01'}],
  activities:[...tables.activities,extraMeeting,freeMeeting,trail,otherTrail],
+ trail_registrations:[{id:'reg1',activity:trail.id,memberId:member.id,paid_at:null},{id:'reg2',activity:otherTrail.id,memberId:otherMember.id,paid_at:null}],
  attendance:[...meetingAttendance,
   {id:'a4',activity:extraMeeting.id,memberId:member.id,date:extraMeeting.date,share_amount:20,guest_count:0,share_paid_at:null},
   {id:'a5',activity:freeMeeting.id,memberId:member.id,date:freeMeeting.date,share_amount:0,guest_count:0,share_paid_at:null},
@@ -204,7 +205,7 @@ test('Ficha individual soma somente os débitos do integrante e separa rateios d
  assert.match(html,/Sem rateio/);
  assert.match(html,/Trilha de teste/);
  assert.match(html,/Limpeza de trilha/);
- assert.match(html,/Pontuação<\/div><strong class="">275<\/strong>/);
+ assert.match(html,/Pontuação<\/div><strong class="">235<\/strong>/);
  assert.match(html,/#2 no ranking geral/);
  assert.doesNotMatch(html,/999,00|Outro integrante|Pontos privados|Trilha exclusiva|Observação antiga oculta|Telefone antigo oculto/);
  window.openForm('members',member.id);
@@ -241,4 +242,201 @@ test('Ficha com cadastro novo exibe histórico vazio e total zerado',async()=>{
  assert.match(html,/Sem presenças em trilhas/);
  assert.match(html,/Pontuação<\/div><strong class="">0<\/strong>/);
  cleanup();
+});
+
+const registrationOnlyTrail={id:'registered-only',kind:'trails',title:'Trilha inscrita sem presença',date:'2020-04-15',status:'Realizada',location:'SC'};
+const paidTrail={id:'paid-trail',kind:'trails',title:'Trilha com presença paga',date:'2020-04-20',status:'Realizada'};
+const canceledTrail={id:'canceled-trail',kind:'trails',title:'Trilha cancelada',date:'2020-04-21',status:'Cancelada'};
+const freeTrail={id:'free-trail',kind:'trails',title:'Trilha gratuita',date:'2020-04-22',status:'Agendada'};
+const registrationFixture={...sheetFixture,
+ activities:[...sheetFixture.activities,registrationOnlyTrail,paidTrail,canceledTrail,freeTrail],
+ attendance:[...sheetFixture.attendance,{id:'pt-att',activity:paidTrail.id,memberId:member.id,date:paidTrail.date}],
+ trail_registrations:[...sheetFixture.trail_registrations,
+ {id:'reg3',activity:registrationOnlyTrail.id,memberId:member.id,amount:180,payer:null,paid_at:null},
+ {id:'reg4',activity:registrationOnlyTrail.id,memberId:otherMember.id,amount:140,payer:'Grupo',paid_at:'2020-04-15T12:00:00Z'},
+ {id:'reg5',activity:paidTrail.id,memberId:member.id,amount:160,payer:'Integrante',paid_at:'2020-04-20T12:00:00Z'},
+ {id:'reg6',activity:canceledTrail.id,memberId:member.id,amount:70,payer:null,paid_at:null},
+ {id:'reg7',activity:freeTrail.id,memberId:member.id,amount:0,payer:null,paid_at:null}],
+ transactions:[...sheetFixture.transactions,{id:'linked',title:'Inscrição - Trilha inscrita sem presença - Outro integrante',category:'Inscrições de trilhas',type:'Despesa',amount:140,date:'2020-04-15',trail_registration_id:'reg4'}]
+};
+
+test('Trilhas permitem valores diferentes e escolher quem pagou cada inscrição',async()=>{
+ const {nodes,cleanup}=bootstrap('admin',registrationFixture);await tick();
+ window.go('trails');
+ const html=nodes['#content'].innerHTML;
+ assert.match(html,/<th>Inscritos<\/th>/);
+ assert.match(html,/<th>Presenças<\/th>/);
+ assert.match(html,/<th>Pago pelo grupo<\/th>/);
+ assert.match(html,/140,00/);
+ window.openForm('trails',registrationOnlyTrail.id);
+ assert.match(nodes['#form'].innerHTML,/name="amount_00000000-0000-4000-8000-000000000001"[^>]*value="180"/);
+ assert.match(nodes['#form'].innerHTML,/name="amount_00000000-0000-4000-8000-000000000002"[^>]*value="140"/);
+ assert.match(nodes['#form'].innerHTML,/value="Grupo" selected>Pago pelo grupo/);
+ assert.match(nodes['#form'].innerHTML,/name="registrations" value="00000000-0000-4000-8000-000000000001" checked/);
+ assert.match(nodes['#form'].innerHTML,/name="attendees" value="00000000-0000-4000-8000-000000000001"\s+>/);
+ assert.match(nodes['#form'].innerHTML,/despesa automática no caixa/);
+ window.openTrailRegistrations(registrationOnlyTrail.id);
+ assert.match(nodes['#form'].innerHTML,/180,00/);
+ assert.match(nodes['#form'].innerHTML,/140,00/);
+ assert.match(nodes['#form'].innerHTML,/Pago por: Grupo/);
+ assert.match(nodes['#form'].innerHTML,/Editar inscrições/);
+ window.openTrailRegistrations(canceledTrail.id);
+ assert.match(nodes['#form'].innerHTML,/Cancelada/);
+ window.openTrailRegistrations(freeTrail.id);
+ assert.match(nodes['#form'].innerHTML,/Gratuita/);
+ window.go('settings');
+ assert.doesNotMatch(nodes['#content'].innerHTML,/name="freeAfter"/);
+ assert.match(nodes['#content'].innerHTML,/Não há benefício automático/);
+ cleanup();
+});
+test('Inscrições sem presença pontuam 40; ficha mostra o valor individual e responsável',async()=>{
+ const {nodes,cleanup}=bootstrap('admin',registrationFixture);await tick();
+ window.openMemberSheet(member.id);
+ const html=nodes['#content'].innerHTML;
+ assert.match(html,/Trilha inscrita sem presença/);
+ assert.match(html,/180,00/);
+ assert.match(html,/Trilha com presença paga/);
+ assert.match(html,/160,00/);
+ assert.match(html,/<td>Integrante<\/td>/);
+ assert.match(html,/Pontuação<\/div><strong class="">375<\/strong>/);
+ assert.match(html,/Inscrições sem presença<\/td><td>2<\/td><td>80<\/td>/);
+ assert.match(html,/Trilhas com presença<\/td><td>2<\/td><td>120<\/td>/);
+ assert.match(html,/Total pendente<\/div><strong class="red">R\$\s*100,00/);
+ assert.doesNotMatch(html,/140,00|Outro integrante/);
+ window.openMemberSheet(otherMember.id);
+ assert.match(nodes['#content'].innerHTML,/<td>Grupo<\/td>/);
+ assert.match(nodes['#content'].innerHTML,/140,00/);
+ cleanup();
+});
+test('Trilha pode ser salva vazia ou com valores individualizados e pagadores distintos',async()=>{
+ const {nodes,cleanup,rpcCalls}=bootstrap('admin',registrationFixture);await tick();
+ const NativeFormData=globalThis.FormData;
+ try{
+  for(const spec of [{regs:[],present:[]},{regs:[{id:member.id,amount:'',payment:'pending'}],present:[]},{regs:[{id:member.id,amount:'180',payment:'Integrante'},{id:otherMember.id,amount:'140',payment:'Grupo'}],present:[member.id]}]){
+   window.openForm('trails');
+   const fd=new NativeFormData();
+   for(const [k,v] of Object.entries({title:'Teste',date:'2026-12-30',status:'Agendada'}))fd.append(k,v);
+   for(const r of spec.regs){fd.append('registrations',r.id);fd.append('amount_'+r.id,r.amount);fd.append('payment_'+r.id,r.payment)}
+   for(const id of spec.present)fd.append('attendees',id);
+   globalThis.FormData=function(){return fd};
+   await nodes['#form'].onsubmit({preventDefault(){},currentTarget:{querySelector(){return {disabled:false}}}});
+   const call=rpcCalls.at(-1);
+   assert.equal(call.name,'save_trail');
+   assert.deepEqual(call.args.p_registrations,spec.regs.map(r=>({member_id:r.id,amount:r.amount===''?null:Number(r.amount),payer:r.payment==='pending'?null:r.payment,paid:r.payment!=='pending'})));
+   assert.deepEqual(call.args.p_attendees,spec.present);
+  }
+ }finally{globalThis.FormData=NativeFormData;cleanup()}
+});
+test('Financeiro contabiliza somente despesa do grupo e protege o lançamento vinculado',async()=>{
+ const {nodes,cleanup}=bootstrap('admin',registrationFixture);await tick();
+ window.go('transactions');
+ const html=nodes['#content'].innerHTML;
+ assert.match(html,/Inscrição vinculada/);
+ assert.match(html,/140,00/);
+ assert.match(html,/-\s*R\$\s*115,00/);
+ assert.doesNotMatch(html,/160,00|180,00/);
+ window.openForm('transactions','linked');
+ assert.match(nodes['#toast'].textContent,/Edite o pagamento na inscrição/);
+ await window.removeItem('transactions','linked');
+ assert.match(nodes['#toast'].textContent,/Desfaça ou corrija o pagamento pela trilha/);
+ cleanup();
+});
+test('Integrante vê só a própria inscrição, não pode editar nem consultar registros de terceiros',async()=>{
+ const {nodes,cleanup,rpcCalls}=bootstrap('member',registrationFixture);await tick();
+ window.go('trails');
+ const html=nodes['#content'].innerHTML;
+ assert.match(html,/Minha inscrição/);
+ assert.match(html,/Pendente/);
+ assert.match(html,/Pago/);
+ assert.match(html,/160,00/);
+ assert.doesNotMatch(html,/140,00|Outro integrante|Editar inscrições/);
+ window.openTrailRegistrations(registrationOnlyTrail.id);
+ window.openForm('trails',registrationOnlyTrail.id);
+ assert.equal(rpcCalls.length,0);
+ cleanup();
+});
+
+test('Pontuação de trilha: 60 presença, 40 inscrição sem presença, zero em evento cancelado',()=>{
+ const registered={status:'Realizada',attendees:[],registrations:[{memberId:member.id,paid_at:null,payer:null}]};
+ assert.equal(calculateTrailPoints(registered,member.id),40);
+ assert.equal(calculateTrailPoints({...registered,attendees:[member.id]},member.id),60);
+ assert.equal(calculateTrailPoints({...registered,registrations:[],attendees:[member.id]},member.id),60);
+ assert.equal(calculateTrailPoints(registered,otherMember.id),0);
+ assert.equal(calculateTrailPoints({...registered,status:'Agendada'},member.id),40);
+ assert.equal(calculateTrailPoints({...registered,status:'Agendada',attendees:[member.id]},member.id),60);
+ assert.equal(calculateTrailPoints({...registered,status:'Cancelada'},member.id),0);
+ assert.equal(calculateTrailPoints({...registered,status:'Cancelada',attendees:[member.id]},member.id),0);
+ assert.equal(calculateTrailPoints({...registered,registrations:[{memberId:member.id,paid_at:'2020-01-01T00:00:00Z',payer:'Grupo'}]},member.id),40);
+});
+test('Ranking e ficha usam a regra de 60/40, independente da antiga configuração',async()=>{
+ const {nodes,cleanup}=bootstrap('admin',registrationFixture);await tick();
+ window.go('points');
+ assert.match(nodes['#content'].innerHTML,/Piloto teste<\/td><td>375<\/td>/);
+ assert.match(nodes['#content'].innerHTML,/60 pontos com presença confirmada ou 40 pontos/);
+ window.go('settings');
+ assert.doesNotMatch(nodes['#content'].innerHTML,/name="trailPoints"/);
+ assert.match(nodes['#content'].innerHTML,/60 pontos com presença confirmada ou 40 pontos/);
+ window.openTrailRegistrations(registrationOnlyTrail.id);
+ assert.match(nodes['#form'].innerHTML,/Pontos: 40/);
+ window.openTrailRegistrations(paidTrail.id);
+ assert.match(nodes['#form'].innerHTML,/Pontos: 60/);
+ cleanup();
+});
+
+test('Extrato automático substitui crédito de inscrição por presença e remove crédito cancelado',()=>{
+ const t={id:'trilha-1',title:'Trilha Teste',date:'2026-12-20',status:'Agendada',registrations:[{memberId:member.id}],attendees:[]};
+ const fixture={trails:[t],meetings:[],points:[],settings:{}};
+ const before=buildPointHistory(fixture);
+ assert.equal(before.length,1);
+ assert.equal(before[0].value,40);
+ assert.equal(before[0].reason,'Inscrição confirmada');
+ t.attendees=[member.id];
+ const after=buildPointHistory(fixture);
+ assert.equal(after.length,1);
+ assert.equal(after[0].id,before[0].id);
+ assert.equal(after[0].value,60);
+ assert.equal(after[0].reason,'Presença confirmada');
+ t.status='Cancelada';
+ assert.deepEqual(buildPointHistory(fixture),[]);
+});
+test('Após salvar confirmação em trilha agendada, ranking e histórico são atualizados sem lançamento manual',async()=>{
+ const fixture={...tables,activities:[],attendance:[],trail_registrations:[],points:[]};
+ const {nodes,cleanup,rpcCalls}=bootstrap('admin',fixture,(name,args,db)=>{
+  assert.equal(name,'save_trail');
+  db.activities=[{id:args.p_id,kind:'trails',title:args.p_title,status:args.p_status,date:args.p_date}];
+  db.trail_registrations=args.p_registrations.map(r=>({id:'reg-confirmed',activity:args.p_id,memberId:r.member_id,amount:r.amount,payer:r.payer,paid_at:null}));
+  db.attendance=args.p_attendees.map(id=>({id:'att-confirmed',activity:args.p_id,memberId:id,date:args.p_date}));
+ });
+ await tick();
+ const NativeFormData=globalThis.FormData;
+ try{
+  for(const spec of [{status:'Agendada',present:false,value:40},{status:'Agendada',present:true,value:60},{status:'Agendada',present:true,value:60},{status:'Cancelada',present:true,value:0}]){
+   window.go('trails');
+   const existing=fixture.activities[0]?.id;
+   window.openForm('trails',existing);
+   const fd=new NativeFormData();
+   for(const [key,v] of Object.entries({title:'Trilha em teste',date:'2026-12-20',status:spec.status}))fd.append(key,v);
+   fd.append('registrations',member.id);
+   fd.append('amount_'+member.id,'');
+   fd.append('payment_'+member.id,'pending');
+   if(spec.present)fd.append('attendees',member.id);
+   globalThis.FormData=function(){return fd};
+   await nodes['#form'].onsubmit({preventDefault(){},currentTarget:{querySelector(){return {disabled:false}}}});
+   assert.equal(rpcCalls.at(-1).name,'save_trail');
+   window.go('points');
+   const html=nodes['#content'].innerHTML;
+   assert.match(html,new RegExp('Piloto teste</td><td>'+spec.value+'</td>'));
+   assert.match(html,/Histórico de pontos/);
+   if(spec.value){
+    assert.match(html,/1 registro\(s\)/);
+    assert.match(html,/>Automático<\/span>/);
+    assert.match(html,new RegExp('<b>\\+'+spec.value+'</b>'));
+    assert.doesNotMatch(html,/Nenhum lançamento de pontos/);
+   }else{
+    assert.match(html,/0 registro\(s\)/);
+    assert.match(html,/Nenhum lançamento de pontos/);
+   }
+   assert.equal(fixture.points.length,0);
+  }
+ }finally{globalThis.FormData=NativeFormData;cleanup()}
 });

@@ -41,3 +41,18 @@
 .member-sheet-section{margin-bottom:18px}
 .member-sheet-section .panel-head{flex-wrap:wrap}
 @media(max-width:700px){.member-sheet-profile{gap:12px}.member-sheet-number{min-width:77px;min-height:77px}.member-sheet-stats{grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr))}.member-sheet-stats .metric-icon{display:none}}
+
+/* Trilhas: inscrição e presença são controles independentes. */
+.trail-attendee{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:12px;align-items:center;border:1px solid var(--line);padding:11px;border-radius:9px}
+.trail-attendee-name{display:flex;align-items:flex-start;flex-direction:column;gap:4px;overflow-wrap:anywhere;min-width:0}
+.trail-attendee-name small{color:var(--muted);font-size:12px}
+.trail-attendee>label{display:flex;align-items:center;gap:5px;font-size:12px}
+.trail-attendee input[type=checkbox]{width:17px;min-height:17px;flex-shrink:0}
+.trail-attendee input:disabled{opacity:.45}
+@media(max-width:400px){.trail-attendee{grid-template-columns:1fr 1fr;gap:7px}.trail-attendee-name{grid-column:1/-1}}
+.trail-payment-fields{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:9px;padding-top:9px;border-top:1px solid var(--line)}
+.trail-payment-fields[hidden]{display:none}
+.trail-payment-fields input,.trail-payment-fields select{font-size:13px;min-height:39px;padding:7px}
+.trail-attendees{max-height:420px}
+@media(max-width:460px){.trail-payment-fields{grid-template-columns:1fr}}
+.point-reason{display:block;margin-top:5px;font-size:11px;color:var(--muted);white-space:normal}
