@@ -61,7 +61,7 @@ export default function Home(){
   },[userId]);
   useEffect(()=>{
     if(!session||!profile||!supabase)return;
-    return initializeDashboard(supabase,profile);
+    return initializeDashboard(supabase,{...profile,userId});
   },[userId,profile]);
   async function login(e){
     e.preventDefault();if(!supabase||busy)return;setBusy(true);setError('');

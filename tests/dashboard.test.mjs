@@ -15,8 +15,8 @@ function bootstrap(role,fixture=tables,onRpc=null){
  globalThis.document={querySelector(sel){return nodes[sel]??=({innerHTML:'',textContent:'',classList:{remove(){}},hidden:true,showModal(){},close(){}})}};
  globalThis.window={scrollTo(){}};
  const calls=[],rpcCalls=[],authCalls=[];
- const mock={auth:{async getSession(){return {data:{session:{access_token:'test-session'}},error:null}},async getUser(){return {data:{user:{id:'current-user',email:'current@example.com'}},error:null}},async signInWithPassword(args){authCalls.push(['verify',args]);return {data:{user:{id:'current-user'}},error:null}},async updateUser(args){authCalls.push(['update',args]);return {data:{},error:null}}},rpc(name,args){rpcCalls.push({name,args});onRpc?.(name,args,fixture);return Promise.resolve({data:args.p_id,error:null})},from(t){calls.push(t);return{select(){return this},order(){return this},range(){return Promise.resolve({data: role==='member'&&t==='transactions'?[]:role==='member'&&t==='members'?fixture.members.filter(m=>m.id===member.id):role==='member'&&['attendance','fees','points','benefits','trail_registrations'].includes(t)?(fixture[t]||[]).filter(a=>a.memberId===member.id):fixture[t]||[],error:null})}}}};
- const cleanup=initializeDashboard(mock,{role,memberId:member.id,display_name:member.name});
+ const mock={auth:{async getSession(){return {data:{session:{access_token:'test-session'}},error:null}},async getUser(){return {data:{user:{id:'current-user',email:'current@example.com'}},error:null}},async signInWithPassword(args){authCalls.push(['verify',args]);return {data:{user:{id:'current-user'}},error:null}},async updateUser(args){authCalls.push(['update',args]);return {data:{},error:null}}},rpc(name,args){rpcCalls.push({name,args});onRpc?.(name,args,fixture);return Promise.resolve({data:args.p_id,error:null})},from(t){calls.push(t);return{select(){return this},gte(){return this},order(){return this},range(){return Promise.resolve({data: role==='member'&&t==='transactions'?[]:role==='member'&&t==='members'?fixture.members.filter(m=>m.id===member.id):role==='member'&&['attendance','fees','points','benefits','trail_registrations'].includes(t)?(fixture[t]||[]).filter(a=>a.memberId===member.id):fixture[t]||[],error:null})}}}};
+ const cleanup=initializeDashboard(mock,{role,userId:role==='admin'?'current-admin':'current-member',memberId:member.id,display_name:member.name});
  return {nodes,calls,cleanup,rpcCalls,authCalls};
 }
 test('Painel de administrador calcula o caixa e mostra menus',async()=>{
@@ -24,7 +24,7 @@ test('Painel de administrador calcula o caixa e mostra menus',async()=>{
  assert.match(nodes['#content'].innerHTML,/25,00/);
  assert.match(nodes['#content'].innerHTML,/40,00/);
  assert.match(nodes['#nav'].innerHTML,/Financeiro/);
- assert.equal(calls.length,11);
+ assert.equal(calls.length,12);
  window.go('members');
  assert.match(nodes['#content'].innerHTML,/Piloto teste/);
  assert.match(nodes['#content'].innerHTML,/<th>Número<\/th>/);
@@ -634,4 +634,47 @@ test('Central mostra contador, marca avisos lidos por RPC e mantém estado no re
  window.setNoticeFilter('read','unread');
  assert.match(nodes['#content'].innerHTML,/Nenhum aviso encontrado/);
  cleanup();
+});
+
+test('Lançamentos aparecem imediatamente sem depender da data do evento; avisos privados são filtrados',()=>{
+ const today='2026-12-16',created='2026-12-16T15:00:00Z';
+ const events=[
+  {id:'future-trail',type:'trails',audience:'group',title:'Trilha cadastrada',message:'Evento em março',created_at:created},
+  {id:'fee-own',type:'fees',audience:'member',member_id:member.id,title:'Mensalidade lançada',message:'R$ 40,00',ref_month:'2027-01',created_at:created},
+  {id:'fee-other',type:'fees',audience:'member',member_id:otherMember.id,title:'Pagamento confirmado',message:'R$ 40,00',created_at:created},
+  {id:'cash',type:'transactions',audience:'admin',title:'Movimentação registrada',message:'R$ 100,00',created_at:created},
+  {id:'test-admin',type:'test',audience:'user',user_id:'current-admin',title:'Notificação de teste',message:'Teste privado',created_at:created},
+  {id:'test-other',type:'test',audience:'user',user_id:'someone-else',title:'Notificação de teste',message:'Teste de outro usuário',created_at:created},
+  {id:'old',type:'trails',audience:'group',title:'Registro antigo',message:'Antigo',created_at:'2026-10-01T12:00:00Z'}
+ ];
+ const fixture={events,members:[member,otherMember],activities:[{id:'far',kind:'trails',title:'Trilha em março',date:'2027-03-05',status:'Agendada'}]};
+ const admin=buildNotifications(fixture,{role:'admin',userId:'current-admin'},today);
+ const own=buildNotifications(fixture,{role:'member',memberId:member.id,userId:'current-member'},today);
+ assert.deepEqual(new Set(admin.map(n=>n.key)),new Set(['event:future-trail','event:fee-own','event:fee-other','event:cash','event:test-admin']));
+ assert.deepEqual(new Set(own.map(n=>n.key)),new Set(['event:future-trail','event:fee-own']));
+ assert.equal(own.find(n=>n.key==='event:fee-own').month,'2027-01');
+});
+test('Administrador dispara aviso de teste isolado e visualiza o resultado; integrante não pode disparar',async()=>{
+ const fixture={...tables,activities:[],fees:[],announcements:[],notification_events:[],notification_reads:[]};
+ const {nodes,cleanup,rpcCalls}=bootstrap('admin',fixture,(name,args,f)=>{
+  if(name==='send_test_notification')f.notification_events.push({id:'test-new',type:'test',audience:'user',user_id:'current-admin',title:'Notificação de teste',message:'Teste realizado',created_at:new Date().toISOString()});
+ });
+ const oldFD=globalThis.FormData;
+ try{
+  await tick();window.go('notifications');await tick();
+  assert.match(nodes['#content'].innerHTML,/Enviar teste/);
+  window.openNotificationTest();
+  assert.match(nodes['#form'].innerHTML,/Somente minha conta/);
+  globalThis.FormData=class{get(k){return k==='recipient'?'self':null}};
+  await nodes['#form'].onsubmit({preventDefault(){},currentTarget:{querySelector(){return {disabled:false}}}});
+  assert.deepEqual(rpcCalls.at(-1),{name:'send_test_notification',args:{p_member_id:null}});
+  assert.match(nodes['#content'].innerHTML,/Teste realizado/);
+  assert.equal(nodes['#notice-badge'].textContent,'1');
+ }finally{globalThis.FormData=oldFD;cleanup()}
+ const session=bootstrap('member',fixture);try{
+  await tick();window.go('notifications');await tick();
+  assert.doesNotMatch(session.nodes['#content'].innerHTML,/Enviar teste|Teste realizado/);
+  window.openNotificationTest();
+  assert.equal(session.rpcCalls.length,0);
+ }finally{session.cleanup()}
 });

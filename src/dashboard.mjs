@@ -99,7 +99,7 @@ function birthdayInYear(birth,year){
 }
 const noticeDate=day=>validDate(day)?day.split('-').reverse().join('/'):'—';
 const noticeMoney=value=>Number(value||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
-export function buildNotifications({members=[],fees=[],activities=[],announcements=[]},profile,day=cashPaymentDate(new Date())){
+export function buildNotifications({members=[],fees=[],activities=[],announcements=[],events=[]},profile,day=cashPaymentDate(new Date())){
  if(!validDate(day)||!['admin','member'].includes(profile?.role)||(profile.role==='member'&&!profile.memberId))return [];
  const admin=profile.role==='admin',end=shiftDate(day,7),recent=shiftDate(day,-30),year=day.slice(0,4),rows=[];
  const names=new Map(members.map(m=>[m.id,m.name]));
@@ -132,7 +132,13 @@ export function buildNotifications({members=[],fees=[],activities=[],announcemen
   if(!validDate(a.date)||a.date<recent||a.date>day)continue;
   rows.push({key:'announcement:'+a.id+':'+a.date,type:'announcements',title:'Comunicado: '+a.title,message:a.message,date:a.date,priority:1});
  }
- return rows.sort((a,b)=>a.priority-b.priority||(a.type==='announcements'&&b.type==='announcements'?b.date.localeCompare(a.date):a.date.localeCompare(b.date))||a.key.localeCompare(b.key));
+ for(const e of events){
+  const allowed=e.audience==='group'||(e.audience==='admin'&&admin)||(e.audience==='member'&&own(e.member_id))||(e.audience==='user'&&e.user_id===profile.userId);
+  const when=cashPaymentDate(e.created_at);
+  if(!allowed||!when||when<recent||when>day||!['fees','trails','meetings','points','benefits','transactions','test'].includes(e.type))continue;
+  rows.push({key:'event:'+e.id,type:e.type,title:e.title,message:(admin&&e.audience==='member'?(names.get(e.member_id)||'Integrante')+' · ':'')+e.message,date:when,createdAt:e.created_at,priority:e.type==='test'?-1:1,memberId:e.member_id,month:e.ref_month,event:true});
+ }
+ return rows.sort((a,b)=>(Number(!!b.event)-Number(!!a.event))||(a.event&&b.event?String(b.createdAt).localeCompare(String(a.createdAt)):a.priority-b.priority||(a.type==='announcements'&&b.type==='announcements'?b.date.localeCompare(a.date):a.date.localeCompare(b.date)))||a.key.localeCompare(b.key));
 }
 
 export function initializeDashboard(supabase, profile){
@@ -225,10 +231,10 @@ function printCash(){
  try{window.print()}finally{[query,cashSource,cashType,cashCategory]=old;render()}
 }
 
-let noticeSource={members:[],fees:[],activities:[],announcements:[]},noticeReads=new Set(),noticeReady=false,noticeSyncError='',noticeLoading=false,noticeBusy=false,noticeEpoch=0,noticeFilter='all',noticeType='';
+let noticeSource={members:[],fees:[],activities:[],announcements:[],events:[]},noticeReads=new Set(),noticeReady=false,noticeSyncError='',noticeLoading=false,noticeBusy=false,noticeEpoch=0,noticeFilter='all',noticeType='',noticeEventsReady=false;
 let renderedNotices=[];
-const noticeTypes={fees:'Mensalidades',trails:'Trilhas',meetings:'Reuniões',birthdays:'Aniversários',announcements:'Comunicados'};
-const noticeIcons={fees:'▤',trails:'▲',meetings:'▦',birthdays:'♧',announcements:'◉'};
+const noticeTypes={fees:'Mensalidades',trails:'Trilhas',meetings:'Reuniões',birthdays:'Aniversários',announcements:'Comunicados',points:'Pontuação',benefits:'Benefícios',transactions:'Financeiro',test:'Testes'};
+const noticeIcons={fees:'▤',trails:'▲',meetings:'▦',birthdays:'♧',announcements:'◉',points:'★',benefits:'◇',transactions:'◈',test:'✓'};
 function currentNotices(){return buildNotifications(noticeSource,profile,today())}
 function unreadNotices(){return currentNotices().filter(n=>!noticeReads.has(n.key))}
 function updateNoticeBadge(){
@@ -247,7 +253,7 @@ function notificationsPage(){
  const all=currentNotices(),unread=unreadNotices(),rows=notificationRows();
  renderedNotices=all;
  const selectFilter=(label,key,value,opts)=>'<div class="field"><label for="notification-'+key+'">'+label+'</label><select id="notification-'+key+'" onchange="setNoticeFilter(\''+key+'\',this.value)">'+opts.map(([v,t])=>'<option value="'+esc(v)+'" '+(v===value?'selected':'')+'>'+esc(t)+'</option>').join('')+'</select></div>';
- const actions=button('Atualizar','refreshNotifications()','secondary')+(noticeReady&&unread.length?button('Marcar todas como lidas','markAllNotices()'):'');
+ const actions=(role==='admin'&&noticeEventsReady?button('Enviar teste','openNotificationTest()','secondary'):'')+button('Atualizar','refreshNotifications()','secondary')+(noticeReady&&unread.length?button('Marcar todas como lidas','markAllNotices()'):'');
  return head('Notificações','Confira os lembretes e comunicados do grupo.',actions)+
  '<div class="stats notice-stats">'+metric('Não lidas',unread.length,'◉','Avisos atuais')+metric('Avisos atuais',all.length,'◇','Lembretes e comunicados')+'</div>'+
  (noticeSyncError?'<div class="notice notice-notification-error">'+esc(noticeSyncError)+'</div>':'')+
@@ -257,9 +263,9 @@ function notificationsPage(){
   const read=noticeReads.has(n.key);
   // O índice se refere à lista atual; os IDs reais não são interpolados em onclick.
   const i=all.findIndex(r=>r.key===n.key);
-  return '<article class="notification-row '+(!read?'notification-unread':'')+'"><span class="notification-icon">'+noticeIcons[n.type]+'</span><div class="notification-text"><div class="notification-meta">'+esc(noticeTypes[n.type])+' · '+date(n.date)+(read?'':' · Não lida')+'</div><b>'+esc(n.title)+'</b><p>'+esc(n.message)+'</p></div><div class="actions">'+button('Ver',"openNotice("+i+")",'secondary sm')+(!read&&noticeReady?button('Marcar como lida',"markNotice("+i+")",'link sm'):'')+'</div></article>';
+  return '<article class="notification-row '+(!read?'notification-unread':'')+'"><span class="notification-icon">'+noticeIcons[n.type]+'</span><div class="notification-text"><div class="notification-meta">'+esc(noticeTypes[n.type])+' · '+date(n.date)+(n.event?' · Lançamento':'')+(read?'':' · Não lida')+'</div><b>'+esc(n.title)+'</b><p>'+esc(n.message)+'</p></div><div class="actions">'+(n.type==='test'?'':button('Ver',"openNotice("+i+")",'secondary sm'))+(!read&&noticeReady?button('Marcar como lida',"markNotice("+i+")",'link sm'):'')+'</div></article>';
  }).join('')+'</div>':empty('Nenhum aviso encontrado',noticeLoading?'Aguarde a atualização.':'Você não possui avisos para estes filtros.'))+'</div>'+
- '<p class="form-help">Avisos gerados automaticamente dentro do sistema: vencimentos e atividades até 7 dias, aniversários até 7 dias e comunicados dos últimos 30 dias. Mensalidades em atraso permanecem até a baixa. Não há envio por WhatsApp, e-mail ou notificação fora do aplicativo.</p>';
+ '<p class="form-help">Novos lançamentos e testes aparecem nesta central por 30 dias, além dos lembretes: vencimentos e atividades até 7 dias, aniversários até 7 dias e comunicados dos últimos 30 dias. Mensalidades em atraso permanecem até a baixa. Não há envio por WhatsApp, e-mail ou notificação fora do aplicativo.</p>';
 }
 async function readMarkers(){
  const keys=new Set();
@@ -270,20 +276,44 @@ async function readMarkers(){
   if(rows.length<500)return keys;
  }
 }
+async function loadNoticeEvents(){
+ const since=new Date(Date.now()-31*86400000).toISOString(),out=[];
+ for(let from=0;;from+=500){
+  const {data:rows,error}=await supabase.from('notification_events').select('*').gte('created_at',since).order('id',{ascending:true}).range(from,from+499);
+  ensure(error);out.push(...rows);if(rows.length<500)return out;
+ }
+}
+function noticeErrors(reads,events){
+ return [reads.error?'Leituras indisponíveis. Confira a migração 12.':'',events.error?'Avisos de lançamento indisponíveis. Confira a migração 13.':''].filter(Boolean).join(' ');
+}
+function openNotificationTest(){
+ if(role!=='admin'||!noticeEventsReady)return;
+ const choices=[['self','Somente minha conta'],...data.members.map(m=>[m.id,m.name+' · Nº '+(m.rider_number||'—')])];
+ // O servidor valida se o destinatário realmente possui uma conta ativa.
+ showDialog('Enviar notificação de teste','<div class="form-grid">'+select('Destinatário','recipient',choices,'self',true,true)+'<div class="field wide"><p class="form-help">Selecione sua própria conta ou um integrante com acesso ativo. O teste não movimenta o caixa, não lança pontos e não cria atividades.</p></div></div>',async fd=>{
+  const recipient=fd.get('recipient');
+  if(!recipient)throw new Error('Selecione o destinatário.');
+  const memberId=recipient==='self'?null:recipient;
+  const {error}=await supabase.rpc('send_test_notification',{p_member_id:memberId});ensure(error);
+  closeDialog();noticeFilter='all';noticeType='';
+  await loadData();toast('Notificação de teste enviada.');
+ });
+}
 async function refreshNotifications(){
  if(!active||noticeLoading||noticeBusy)return;
  noticeLoading=true;const epoch=++noticeEpoch;
  if(page==='notifications')render();
  try{
-  const [members,fees,activities,announcements,reads]=await Promise.all([
+  const [members,fees,activities,announcements,reads,events]=await Promise.all([
    allRows('members'),allRows('fees'),allRows('activities'),allRows('announcements'),
-   readMarkers().then(keys=>({keys})).catch(()=>({error:true}))
+   readMarkers().then(keys=>({keys})).catch(()=>({error:true})),
+   loadNoticeEvents().then(rows=>({rows})).catch(()=>({error:true}))
   ]);
   if(!active||epoch!==noticeEpoch)return;
-  noticeSource={members,fees,activities,announcements};
-  noticeReady=!reads.error;
+  noticeSource={members,fees,activities,announcements,events:events.rows||[]};
+  noticeReady=!reads.error;noticeEventsReady=!events.error;
   if(reads.keys)noticeReads=reads.keys;
-  noticeSyncError=reads.error?'Não foi possível sincronizar as leituras. Confira se a migração 12 foi executada. Os avisos continuam disponíveis.':'';
+  noticeSyncError=noticeErrors(reads,events);
  }catch{if(active&&epoch===noticeEpoch)noticeSyncError='Não foi possível atualizar os avisos. Confira a conexão e tente novamente.'}
  finally{noticeLoading=false;if(active){updateNoticeBadge();if(page==='notifications')render()}}
 }
@@ -310,7 +340,8 @@ async function openNotice(index){
  if(!active)return;
  try{await loadData()}catch{toast('Não foi possível atualizar os registros. Confira a conexão.')}
  if(!active)return;
- if(n.type==='fees'){feeMonth=n.month;feeMember=role==='admin'?n.memberId:'';feeStatus='';go('fees')}
+ if(n.type==='test')return;
+ if(n.type==='fees'){feeMonth=n.month||month();feeMember=role==='admin'?n.memberId:'';feeStatus='';go('fees')}
  else go(n.type==='birthdays'&&role!=='admin'?'members':n.type);
 }
 
@@ -722,17 +753,17 @@ async function allRows(table){const out=[];for(let from=0;;from+=500){const {dat
 async function loadData(){
  const epoch=++noticeEpoch;
  const tables=['members','fees','transactions','activities','attendance','points','benefits','announcements','settings','trail_registrations'];
- const [results,reads]=await Promise.all([Promise.all(tables.map(allRows)),readMarkers().then(keys=>({keys})).catch(()=>({error:true}))]);if(!active)return;
+ const [results,reads,events]=await Promise.all([Promise.all(tables.map(allRows)),readMarkers().then(keys=>({keys})).catch(()=>({error:true})),loadNoticeEvents().then(rows=>({rows})).catch(()=>({error:true}))]);if(!active)return;
  const map=Object.fromEntries(tables.map((t,i)=>[t,results[i]]));
  data={members:map.members,fees:map.fees,transactions:map.transactions,checkins:map.attendance,trailRegistrations:map.trail_registrations,points:map.points,benefits:map.benefits,announcements:map.announcements,settings:{...base.settings,...map.settings[0]}};
  for(const kind of ['trails','meetings'])data[kind]=map.activities.filter(a=>a.kind===kind).map(a=>({...a,attendanceRecords:map.attendance.filter(r=>r.activity===a.id),attendees:map.attendance.filter(r=>r.activity===a.id).map(r=>r.memberId),registrations:kind==='trails'?map.trail_registrations.filter(r=>r.activity===a.id):[]}));
- if(epoch===noticeEpoch){noticeSource={members:map.members,fees:map.fees,activities:map.activities,announcements:map.announcements};noticeReady=!reads.error;if(reads.keys)noticeReads=reads.keys;noticeSyncError=reads.error?'Não foi possível sincronizar as leituras. Confira se a migração 12 foi executada. Os avisos continuam disponíveis.':'';}
+ if(epoch===noticeEpoch){noticeSource={members:map.members,fees:map.fees,activities:map.activities,announcements:map.announcements,events:events.rows||[]};noticeReady=!reads.error;noticeEventsReady=!events.error;if(reads.keys)noticeReads=reads.keys;noticeSyncError=noticeErrors(reads,events);}
  render();
 }
 async function afterMutation(message){if($('#dialog')?.open)closeDialog();try{await loadData();toast(message)}catch(e){toast('Registro gravado, mas não foi possível recarregar. Atualize a página.');}}
 async function start(){try{await loadData()}catch(e){if(!active)return;$('#content').innerHTML='<div class="panel"><h2>Não foi possível carregar o sistema</h2><p class="sub">'+esc(errorMessage(e))+'</p><p class="sub">Confira a configuração do Supabase e se as migrações foram aplicadas. Não execute o SQL inicial em um banco existente.</p><button class="btn" onclick="window.location.reload()">Tentar novamente</button></div>';}}
 const opSearch=value=>{query=value;refreshTable()};
-const globals={go,openForm,openGenerate,pay,removeItem,closeDialog,saveSettings,downloadBackup,downloadCSV,opSearch,setFeeFilter,openMeetingCosts,payMeetingShare,updateMeetingPreview,openMemberSheet,updateTrailSelection,openTrailRegistrations,editTrailRegistrations,openCashOpening,setCashFilter,cashCurrentMonth,cashAllPeriods,printCash,refreshUsers,setUserFilter,openUserCreate,setUserAccess,resetUserPassword,copyUserPassword,openMyPassword,refreshNotifications,setNoticeFilter,markNotice,markAllNotices,openNotice};
+const globals={go,openForm,openGenerate,pay,removeItem,closeDialog,saveSettings,downloadBackup,downloadCSV,opSearch,setFeeFilter,openMeetingCosts,payMeetingShare,updateMeetingPreview,openMemberSheet,updateTrailSelection,openTrailRegistrations,editTrailRegistrations,openCashOpening,setCashFilter,cashCurrentMonth,cashAllPeriods,printCash,refreshUsers,setUserFilter,openUserCreate,setUserAccess,resetUserPassword,copyUserPassword,openMyPassword,refreshNotifications,setNoticeFilter,markNotice,markAllNotices,openNotice,openNotificationTest};
 Object.assign(window,globals);
 const dialog=$('#dialog');
 const onDialogClosed=()=>{if(!dialog?.open){clearUserCredentials();const form=$('#form');if(form?.innerHTML.includes('current-password')){form.innerHTML='';form.onsubmit=null}}};
@@ -742,5 +773,21 @@ start();
 const onNoticeFocus=()=>{if(active&&document.visibilityState!=='hidden')void refreshNotifications()};
 window.addEventListener?.('focus',onNoticeFocus);
 const noticeTimer=window.setInterval?.(onNoticeFocus,60000);
-return ()=>{active=false;window.removeEventListener?.('focus',onNoticeFocus);if(noticeTimer)window.clearInterval?.(noticeTimer);clearUserCredentials();dialog?.removeEventListener?.('close',onDialogClosed);for(const k of Object.keys(globals))if(window[k]===globals[k])delete window[k];}
+let noticeChannel=null,realtimeTimer=null;
+function onRealtimeNotice(){
+ if(!active)return;
+ clearTimeout(realtimeTimer);
+ realtimeTimer=setTimeout(()=>{if(!active)return;if(noticeLoading||noticeBusy){onRealtimeNotice();return}void refreshNotifications()},300);
+}
+try{
+ if(typeof supabase.channel==='function'){
+  noticeChannel=supabase.channel('notice-'+uid())
+   .on('postgres_changes',{event:'INSERT',schema:'public',table:'notification_events'},onRealtimeNotice)
+   .on('postgres_changes',{event:'INSERT',schema:'public',table:'announcements'},onRealtimeNotice)
+   .on('postgres_changes',{event:'UPDATE',schema:'public',table:'announcements'},onRealtimeNotice)
+   .subscribe();
+ }
+}catch{/* A consulta periódica evita depender do Realtime. */}
+
+return ()=>{active=false;clearTimeout(realtimeTimer);if(noticeChannel&&typeof supabase.removeChannel==='function')void supabase.removeChannel(noticeChannel);window.removeEventListener?.('focus',onNoticeFocus);if(noticeTimer)window.clearInterval?.(noticeTimer);clearUserCredentials();dialog?.removeEventListener?.('close',onDialogClosed);for(const k of Object.keys(globals))if(window[k]===globals[k])delete window[k];}
 }

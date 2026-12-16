@@ -139,6 +139,12 @@ A API usa o JWT do usuário e consulta o perfil ativo antes de usar a chave priv
 
 Se já aplicou todas as migrações até a 11, execute somente `supabase/12_notificacoes.sql` no SQL Editor (até commit). A migração grava somente os marcadores de leitura de cada usuário, com RLS, sem duplicar as informações dos cadastros ou enviar mensagens externas. Faça o deploy do código atualizado e abra **Notificações** pelo sino ou menu. Teste com contas de administrador e integrante. A central usa os registros atuais: avisos resolvidos ou atividades passadas deixam de aparecer, mas os marcadores de leitura continuam armazenados.
 
+## Notificações de novos lançamentos e testes
+
+Após a migração 12, execute somente `supabase/13_notificacoes_lancamentos.sql` integralmente. Eventos de novas mensalidades, baixas, atividades, inscrições, presenças/rateios, pontos, benefícios e movimentações manuais são gravados junto das respectivas operações. Os comunicados usam a data de publicação e aparecem pela central existente. Avisos de lançamento e teste ficam na central por 30 dias; os lembretes anteriores continuam funcionando. A atualização é feita por Supabase Realtime quando disponível, com consulta periódica a cada minuto como alternativa.
+
+No menu Notificações, clique em Enviar teste. Escolha a própria conta ou um integrante com login ativo. O teste não altera valores nem pontos. Para verificar a integração dos gatilhos no seu banco, use opcionalmente `supabase/tests/test_notificacoes_lancamentos.sql` (transação de teste com rollback); não execute como migração. Resultados reais do Realtime e dos gatilhos devem ser conferidos no projeto publicado. Não existe envio push fora do aplicativo nesta versão.
+
 ## Estrutura
 
 ```
@@ -163,6 +169,8 @@ supabase/
   10_inscricoes_trilhas.sql inscrições e pagamentos, separadas das presenças
   11_financeiro.sql saldo inicial protegido e extrato consolidado
   12_notificacoes.sql marcadores pessoais de leitura e função de baixa
+  13_notificacoes_lancamentos.sql eventos de lançamentos e testes em tempo real
+  tests/test_notificacoes_lancamentos.sql teste opcional dos gatilhos com rollback
 tests/
   dashboard.test.mjs testes unitários do frontend (Supabase simulado)
   admin-users.test.mjs testes da API de administração (Supabase simulado)
