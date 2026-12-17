@@ -14,7 +14,7 @@ Next.js (App Router), React, Supabase Auth/PostgreSQL e Row Level Security (RLS)
 - Pontuação automática ao salvar a inscrição/presença: 60 pontos ao integrante com presença confirmada, ou 40 ao inscrito sem presença (independentemente do responsável pelo pagamento), inclusive em trilhas agendadas. Não acumula 60 + 40. Trilhas canceladas ou sem inscrição/presença não pontuam. O extrato de pontos, ranking e ficha usam as confirmações salvas como fonte única; editar uma confirmação atualiza o crédito correspondente sem duplicação. A data do crédito automático exibida é a data da atividade. Os pontos de reuniões realizadas permanecem configuráveis; os lançamentos manuais são independentes. A regra atual recalcula o histórico.
 - Geração mensal sem duplicação por integrante e referência.
 - Exportação CSV, JSON e impressão/PDF pelo navegador.
-- Notificações: central com contador de não lidas, filtros e leitura sincronizada por conta. Lembretes de mensalidades a vencer até 7 dias, atrasadas e pendentes sem vencimento definido; trilhas/reuniões agendadas e aniversários nos próximos 7 dias; comunicados dos últimos 30 dias. Atualiza com o sistema aberto, ao recuperar foco e após alterações. Administradores veem cobranças e aniversários de todos; integrantes veem seus próprios dados, atividades e comunicados gerais. Aniversários de 29/02 são lembrados em 28/02 nos anos não bissextos. Sem envio por WhatsApp ou e-mail; Web Push pode ser ativado por aparelho após a configuração da migração 14.
+- Notificações: central com contador de não lidas, filtros e leitura sincronizada por conta. Lembretes de mensalidades a vencer até 7 dias, atrasadas e pendentes sem vencimento definido; trilhas/reuniões agendadas e aniversários nos próximos 7 dias; comunicados dos últimos 30 dias. Atualiza com o sistema aberto, ao recuperar foco e após alterações. Administradores veem cobranças e aniversários de todos; integrantes veem seus próprios dados, atividades e comunicados gerais, além dos avisos diários de aniversários do grupo. Aniversários de 29/02 são lembrados em 28/02 nos anos não bissextos. Sem envio por WhatsApp ou e-mail; Web Push pode ser ativado por aparelho após a configuração da migração 14.
 - Administração de usuários: o administrador pode criar uma conta com e-mail para cada integrante já cadastrado, bloquear/liberar o acesso e gerar uma nova senha. O integrante pode mudar a própria senha em Minha conta. As senhas geradas são exibidas apenas no resultado da operação; não são armazenadas em texto aberto pelo aplicativo. Não há envio automático de senha nem troca obrigatória no primeiro login.
 - Check-in manual pela diretoria. QR Code, recuperação de senha por e-mail no aplicativo, sorteios automáticos e trilha de auditoria ainda não estão implementados. Não há benefício automático por quantidade de trilhas, conforme regra do grupo. Use o backup do Supabase e a recuperação de senha no painel do Supabase. O JSON exportado é uma cópia de consulta, não um restaurador automático.
 
@@ -199,3 +199,31 @@ package-lock.json
 https://supabase.com/docs/guides/getting-started/tutorials/with-nextjs
 https://supabase.com/docs/guides/database/secure-data
 https://vercel.com/docs/git
+
+## Lembretes automáticos no celular (migração 15)
+
+Em projetos existentes, após as migrações até 14 e a configuração Web Push, execute somente `supabase/15_lembretes_automaticos.sql` no SQL Editor. Copie o arquivo inteiro, sem substituir parâmetros, e execute sem seleção parcial. Não execute novamente o esquema inicial no banco existente. O job usa a extensão Supabase Cron e verifica a hora de Brasília; às 8h de cada dia cria os avisos do dia uma única vez.
+
+| Aviso | Momento |
+|---|---|
+| Mensalidades pendentes | Diariamente a partir de 3 dias antes do vencimento, incluindo o dia e os dias em atraso, até marcar Pago ou Isento. |
+| Reuniões e trilhas agendadas | Véspera e dia, às 8h. |
+| Aniversários | Véspera e dia, às 8h, para todos os integrantes ativos e administração. |
+| Comunicados | Na publicação. Se programado para uma data futura, às 8h da data. |
+| Pontos e pagamentos | Imediatamente após o lançamento/confirmação; pontos automáticos de trilha seguem 60/40, não cumulativos. |
+
+Cobranças são agrupadas em um único lembrete por integrante por dia, sem envio diário de cobrança para a conta de administrador de terceiros. Não há avisos diários para isentos/inativos. Registros sem vencimento usam o dia em Configurações quando disponível; sem dia definido, mensalidades pendentes do mês atual/anterior recebem lembrete diário sem prazo definido. A central preserva os lembretes antecipados internos. Avisos programados ficam visíveis no dia corrente; lançamentos imediatos permanecem por 30 dias. Aniversários de 29/02 são lembrados em 28/02 em anos não bissextos.
+
+Mantenha os valores Web Push configurados anteriormente; quem ativou não precisa conceder uma nova permissão. O grupo recebe somente nos aparelhos vinculados a contas habilitadas, sujeito a rede/permissão/sistema operacional. O job não altera caixas, mensalidades ou pontuação, apenas cria notificações.
+
+Para verificar o job e o histórico (apenas leitura):
+```sql
+select jobname,schedule,active from cron.job where jobname='os-preparados-lembretes-diarios';
+select * from public.daily_reminder_runs order by day desc limit 10;
+select type,title,reminder_day from public.notification_events where reminder_day is not null order by created_at desc limit 20;
+```
+
+O primeiro registro aparece na próxima execução das 8h. Não execute manualmente a função de geração para testar (ela encaminha avisos reais). Utilize Enviar teste na central ou Minha conta. Para pré-visualizar quantidades sem enviar:
+```sql
+select type,count(*) from public.daily_reminder_candidates((now() at time zone 'America/Sao_Paulo')::date) group by type;
+```

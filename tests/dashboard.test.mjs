@@ -700,3 +700,22 @@ test('Aparelho ativado esconde o painel da central e mantém controle em Minha c
   if(oldNotification)Object.defineProperty(globalThis,'Notification',oldNotification);else delete globalThis.Notification;
  }
 });
+
+test('Lembretes das 8h aparecem sem duplicar avisos locais e são renovados no dia seguinte',()=>{
+ const day='2026-12-16',created_at=day+'T11:00:00Z';
+ const a={...member,fee_exempt:false},b={...otherMember,birth:'2000-12-17'};
+ const fee={id:'f1',memberId:a.id,status:'Pendente',amount:40,month:'2026-12',due_date:'2026-12-19'};
+ const meeting={id:'m1',kind:'meetings',title:'Reunião',date:'2026-12-17',status:'Agendada'};
+ const reminder=(id,type,audience,ref,extra={})=>({id,type,audience,reminder_ref:ref,reminder_day:day,title:type,message:'Aviso programado',created_at,...extra});
+ const events=[reminder('r1','fees','member',a.id,{member_id:a.id}),reminder('r2','meetings','group',meeting.id),
+  reminder('r3','birthdays','group',b.id),reminder('r4','fees','member',b.id,{member_id:b.id}),
+  {...reminder('old','birthdays','group',b.id),reminder_day:'2026-12-15',created_at:'2026-12-15T11:00:00Z'}];
+ const profile={role:'member',memberId:a.id};
+ const fixture={members:[a],fees:[fee],activities:[meeting],events};
+ let rows=buildNotifications(fixture,profile,day);
+ assert.deepEqual(new Set(rows.map(n=>n.key)),new Set(['event:r1','event:r2','event:r3']));
+ assert(rows.every(n=>n.reminder));
+ rows=buildNotifications({...fixture,fees:[{...fee,status:'Pago'}],activities:[{...meeting,status:'Cancelada'}]},profile,day);
+ assert.deepEqual(rows.map(n=>n.key),['event:r3']);
+ assert(!buildNotifications(fixture,profile,'2026-12-17').some(n=>n.reminder));
+});

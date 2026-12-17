@@ -105,10 +105,17 @@ export function buildNotifications({members=[],fees=[],activities=[],announcemen
  const admin=profile.role==='admin',end=shiftDate(day,7),recent=shiftDate(day,-30),year=day.slice(0,4),rows=[];
  const names=new Map(members.map(m=>[m.id,m.name]));
  const own=id=>admin||id===profile.memberId;
+ const allowed=e=>e.audience==='group'||(e.audience==='admin'&&admin)||(e.audience==='member'&&own(e.member_id))||(e.audience==='user'&&e.user_id===profile.userId);
+ const activeFee=f=>own(f.memberId)&&f.status==='Pendente'&&Number(f.amount)>0;
+ const eligibleFee=f=>activeFee(f)&&(!validDate(f.due_date)?f.month<=shiftDate(day,3).slice(0,7):f.due_date<=shiftDate(day,3));
+ const todays=events.filter(e=>e.reminder_day===day&&allowed(e)&&
+   (e.type!=='fees'||fees.some(f=>f.memberId===e.member_id&&eligibleFee(f))));
+ const hasReminder=(type,id)=>todays.some(e=>e.type===type&&e.reminder_ref===id);
  for(const f of fees){
   if(!own(f.memberId)||f.status!=='Pendente'||Number(f.amount)<=0||!/^\d{4}-(0[1-9]|1[0-2])$/.test(f.month))continue;
   const due=validDate(f.due_date)?f.due_date:'';
   if(due?due>end:f.month>day.slice(0,7))continue;
+  if(eligibleFee(f)&&hasReminder('fees',f.memberId))continue;
   const state=!due?'pending':due<day?'late':due===day?'today':'soon';
   const title=state==='late'?'Mensalidade em atraso':state==='today'?'Mensalidade vence hoje':state==='soon'?'Mensalidade próxima do vencimento':'Mensalidade pendente';
   rows.push({key:'fee:'+f.id+':'+state+':'+(due||f.month),type:'fees',title,
@@ -117,6 +124,7 @@ export function buildNotifications({members=[],fees=[],activities=[],announcemen
  }
  for(const a of activities){
   if(a.status!=='Agendada'||!validDate(a.date)||a.date<day||a.date>end||!['trails','meetings'].includes(a.kind))continue;
+  if(hasReminder(a.kind,a.id))continue;
   const label=a.kind==='trails'?'Trilha':'Reunião',state=a.date===day?'today':'soon';
   rows.push({key:'activity:'+a.id+':'+a.date+':'+state,type:a.kind,title:state==='today'?label+' hoje':label+' nos próximos dias',message:a.title+' · '+noticeDate(a.date)+(a.location?' · '+a.location:''),date:a.date,priority:state==='today'?1:2});
  }
@@ -125,6 +133,7 @@ export function buildNotifications({members=[],fees=[],activities=[],announcemen
   for(const y of new Set([year,end.slice(0,4)])){
    const birthday=birthdayInYear(m.birth,y);
    if(!birthday||birthday<day||birthday>end)continue;
+   if(hasReminder('birthdays',m.id))continue;
    const state=birthday===day?'today':'soon';
    rows.push({key:'birthday:'+m.id+':'+birthday+':'+state,type:'birthdays',title:state==='today'?(admin?'Aniversário hoje':'Feliz aniversário!'):'Aniversário próximo',message:(admin?m.name:'Seu aniversário')+' · '+noticeDate(birthday),date:birthday,priority:state==='today'?1:3});
   }
@@ -134,10 +143,10 @@ export function buildNotifications({members=[],fees=[],activities=[],announcemen
   rows.push({key:'announcement:'+a.id+':'+a.date,type:'announcements',title:'Comunicado: '+a.title,message:a.message,date:a.date,priority:1});
  }
  for(const e of events){
-  const allowed=e.audience==='group'||(e.audience==='admin'&&admin)||(e.audience==='member'&&own(e.member_id))||(e.audience==='user'&&e.user_id===profile.userId);
   const when=cashPaymentDate(e.created_at);
-  if(!allowed||!when||when<recent||when>day||!['fees','trails','meetings','points','benefits','transactions','test'].includes(e.type))continue;
-  rows.push({key:'event:'+e.id,type:e.type,title:e.title,message:(admin&&e.audience==='member'?(names.get(e.member_id)||'Integrante')+' · ':'')+e.message,date:when,createdAt:e.created_at,priority:e.type==='test'?-1:1,memberId:e.member_id,month:e.ref_month,event:true});
+  if(!allowed(e)||!when||when<recent||when>day||!['fees','trails','meetings','birthdays','points','benefits','transactions','test'].includes(e.type))continue;
+  if(e.reminder_day&&(!todays.includes(e)||(['meetings','trails'].includes(e.type)&&!activities.some(a=>a.id===e.reminder_ref&&a.status==='Agendada'&&[day,shiftDate(day,1)].includes(a.date)))))continue;
+  rows.push({key:'event:'+e.id,type:e.type,title:e.title,message:(admin&&e.audience==='member'?(names.get(e.member_id)||'Integrante')+' · ':'')+e.message,date:when,createdAt:e.created_at,priority:e.type==='test'?-1:1,memberId:e.member_id,month:e.ref_month,event:true,reminder:!!e.reminder_day});
  }
  return rows.sort((a,b)=>(Number(!!b.event)-Number(!!a.event))||(a.event&&b.event?String(b.createdAt).localeCompare(String(a.createdAt)):a.priority-b.priority||(a.type==='announcements'&&b.type==='announcements'?b.date.localeCompare(a.date):a.date.localeCompare(b.date)))||a.key.localeCompare(b.key));
 }
@@ -298,9 +307,9 @@ function notificationsPage(){
   const read=noticeReads.has(n.key);
   // O índice se refere à lista atual; os IDs reais não são interpolados em onclick.
   const i=all.findIndex(r=>r.key===n.key);
-  return '<article class="notification-row '+(!read?'notification-unread':'')+'"><span class="notification-icon">'+noticeIcons[n.type]+'</span><div class="notification-text"><div class="notification-meta">'+esc(noticeTypes[n.type])+' · '+date(n.date)+(n.event?' · Lançamento':'')+(read?'':' · Não lida')+'</div><b>'+esc(n.title)+'</b><p>'+esc(n.message)+'</p></div><div class="actions">'+(n.type==='test'?'':button('Ver',"openNotice("+i+")",'secondary sm'))+(!read&&noticeReady?button('Marcar como lida',"markNotice("+i+")",'link sm'):'')+'</div></article>';
+  return '<article class="notification-row '+(!read?'notification-unread':'')+'"><span class="notification-icon">'+noticeIcons[n.type]+'</span><div class="notification-text"><div class="notification-meta">'+esc(noticeTypes[n.type])+' · '+date(n.date)+(n.reminder?' · Lembrete':n.event?' · Lançamento':'')+(read?'':' · Não lida')+'</div><b>'+esc(n.title)+'</b><p>'+esc(n.message)+'</p></div><div class="actions">'+(n.type==='test'||(n.reminder&&n.type==='birthdays'&&role==='member')?'':button('Ver',"openNotice("+i+")",'secondary sm'))+(!read&&noticeReady?button('Marcar como lida',"markNotice("+i+")",'link sm'):'')+'</div></article>';
  }).join('')+'</div>':empty('Nenhum aviso encontrado',noticeLoading?'Aguarde a atualização.':'Você não possui avisos para estes filtros.'))+'</div>'+
- '<p class="form-help">Novos lançamentos e testes aparecem nesta central por 30 dias, além dos lembretes: vencimentos e atividades até 7 dias, aniversários até 7 dias e comunicados dos últimos 30 dias. Mensalidades em atraso permanecem até a baixa. Notificações no celular dependem da ativação individual e da configuração Web Push. Não há envio por WhatsApp ou e-mail.</p>';
+ '<p class="form-help">Avisos programados às 8h (Brasília): mensalidades a partir de 3 dias antes do vencimento até a baixa; reuniões, trilhas e aniversários na véspera e no dia. Novos lançamentos e comunicados aparecem por 30 dias. A central também antecipa vencimentos e atividades em até 7 dias. Para receber no celular, ative as notificações em cada aparelho.</p>';
 }
 async function readMarkers(){
  const keys=new Set();
@@ -376,7 +385,7 @@ async function openNotice(index){
  try{await loadData()}catch{toast('Não foi possível atualizar os registros. Confira a conexão.')}
  if(!active)return;
  if(n.type==='test')return;
- if(n.type==='fees'){feeMonth=n.month||month();feeMember=role==='admin'?n.memberId:'';feeStatus='';go('fees')}
+ if(n.type==='fees'){feeMonth=n.reminder?'':(n.month||month());feeMember=role==='admin'?n.memberId:'';feeStatus='';go('fees')}
  else go(n.type==='birthdays'&&role!=='admin'?'members':n.type);
 }
 
