@@ -151,6 +151,65 @@ export function buildNotifications({members=[],fees=[],activities=[],announcemen
  return rows.sort((a,b)=>(Number(!!b.event)-Number(!!a.event))||(a.event&&b.event?String(b.createdAt).localeCompare(String(a.createdAt)):a.priority-b.priority||(a.type==='announcements'&&b.type==='announcements'?b.date.localeCompare(a.date):a.date.localeCompare(b.date)))||a.key.localeCompare(b.key));
 }
 
+/* Relatórios somente de consulta: datas de caixa, referência de mensalidade e
+ * data de atividade/lançamento têm significados diferentes. */
+export function buildManagementReport(data,period='',day=cashPaymentDate(new Date())){
+ if(typeof period!=='string'||(period&&!/^\d{4}(?:-(?:0[1-9]|1[0-2]))?$/.test(period))||!validDate(day))throw new Error('Período inválido.');
+ const inPeriod=v=>!period||String(v||'').startsWith(period);
+ const members=data.members||[],names=new Map(members.map(m=>[m.id,m]));
+ const memberName=id=>names.get(id)?.name||'Integrante removido';
+ const total=(rows,fn)=>rows.reduce((n,r)=>n+Number(fn(r)||0),0);
+ const amounts=rows=>total(rows,r=>cashCents(r.amount));
+ const cash=summarizeCash(buildCashLedger(data),period);
+ const fees=(data.fees||[]).filter(f=>inPeriod(f.month)).map(f=>({
+  ...f,memberName:memberName(f.memberId),cents:cashCents(f.amount),
+  reportStatus:f.status==='Pendente'&&validDate(f.due_date)&&f.due_date<day?'Em atraso':f.status
+ })).sort((a,b)=>b.month.localeCompare(a.month)||a.memberName.localeCompare(b.memberName,'pt-BR'));
+ const paid=fees.filter(f=>f.status==='Pago'),pending=fees.filter(f=>f.status==='Pendente'),late=pending.filter(f=>f.reportStatus==='Em atraso');
+ const exempt=fees.filter(f=>f.status==='Isento');
+ const overdueByMember=new Map();
+ for(const f of late){
+  const item=overdueByMember.get(f.memberId)||{id:f.memberId,name:f.memberName,number:names.get(f.memberId)?.rider_number||'',count:0,cents:0,months:[],oldest:f.due_date};
+  item.count++;item.cents+=f.cents;item.months.push(f.month);if(f.due_date<item.oldest)item.oldest=f.due_date;
+  overdueByMember.set(f.memberId,item);
+ }
+ const debts=[...overdueByMember.values()].sort((a,b)=>b.cents-a.cents||a.name.localeCompare(b.name,'pt-BR'));
+ const history=buildPointHistory(data).filter(p=>inPeriod(p.date));
+ const totals=new Map(members.map(m=>[m.id,{id:m.id,name:m.name,number:m.rider_number||'',status:m.status,points:0,trailPresent:0,trailRegistered:0,meetingPoints:0,manual:0}]));
+ for(const h of history){
+  const r=totals.get(h.memberId);if(!r)continue;
+  r.points+=Number(h.value||0);
+  if(h.source==='trail'){if(h.value===TRAIL_PRESENT_POINTS)r.trailPresent++;else if(h.value===TRAIL_ABSENT_POINTS)r.trailRegistered++}
+  else if(h.source==='meeting')r.meetingPoints+=Number(h.value||0);
+  else r.manual+=Number(h.value||0);
+ }
+ const ranking=[...totals.values()].sort((a,b)=>b.points-a.points||a.name.localeCompare(b.name,'pt-BR'));
+ const trails=(data.trails||[]).filter(t=>inPeriod(t.date)).map(t=>{
+  const registrations=t.registrations||[],present=new Set(t.attendees||[]),registered=new Set(registrations.map(r=>r.memberId));
+  const isPaid=registrations.filter(r=>!!r.paid_at);
+  return {id:t.id,title:t.title,date:t.date,location:t.location||'',status:t.status,registered:registered.size,present:present.size,
+   absent:[...registered].filter(id=>!present.has(id)).length,paidCount:isPaid.length,
+   pending:registrations.filter(r=>!r.paid_at&&r.amount!=null&&Number(r.amount)>0&&t.status!=='Cancelada').length,
+   undefinedAmount:registrations.filter(r=>!r.paid_at&&r.amount==null&&t.status!=='Cancelada').length,
+   paidByGroup:amounts(isPaid.filter(r=>r.payer==='Grupo')),paidByMember:amounts(isPaid.filter(r=>r.payer==='Integrante')),
+   paidUndefined:amounts(isPaid.filter(r=>!r.payer))};
+ }).sort((a,b)=>b.date.localeCompare(a.date)||a.title.localeCompare(b.title,'pt-BR'));
+ const meetings=(data.meetings||[]).filter(t=>inPeriod(t.date)).map(t=>{
+  const attendance=t.attendanceRecords||[],present=new Set(t.attendees||attendance.map(r=>r.memberId)).size;
+  const guests=total(attendance,r=>r.guest_count),ready=!!t.split_enabled&&Number(t.split_total)>0&&attendance.length>0;
+  return {id:t.id,title:t.title,date:t.date,location:t.location||'',status:t.status,present,guests,people:present+guests,
+   split:!t.split_enabled?'Sem rateio':ready?'Definido':'A definir',
+   splitTotal:ready?cashCents(t.split_total):0,
+   paid:ready?total(attendance.filter(r=>!!r.share_paid_at),r=>cashCents(r.share_amount)):0,
+   pending:ready?total(attendance.filter(r=>!r.share_paid_at),r=>cashCents(r.share_amount)):0};
+ }).sort((a,b)=>b.date.localeCompare(a.date)||a.title.localeCompare(b.title,'pt-BR'));
+ return {period,day,cash,fees:{rows:fees,paid:amounts(paid),paidCount:paid.length,pending:amounts(pending),pendingCount:pending.length,
+  overdue:amounts(late),overdueCount:late.length,exemptCount:exempt.length,debts,noDue:pending.filter(f=>!validDate(f.due_date)).length},
+  members:{total:members.length,active:members.filter(m=>m.status==='Ativo').length,exempt:members.filter(m=>m.status==='Ativo'&&m.fee_exempt).length},
+  ranking,history,trails,meetings};
+}
+
+
 export function initializeDashboard(supabase, profile){
 let active=true;
 resumeDevicePush();
@@ -159,7 +218,7 @@ const writable=k=>role==='admin';
 const $=s=>document.querySelector(s), uid=()=>crypto.randomUUID(), today=()=>cashPaymentDate(new Date()), month=()=>today().slice(0,7);
 const base={members:[],fees:[],transactions:[],trails:[],meetings:[],points:[],benefits:[],announcements:[],checkins:[],trailRegistrations:[],settings:{fee:40,due_day:'',name:'Trilheiros Os Preparados',meetingPoints:''}};
 let data=structuredClone(base);
-const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));const money=v=>Number(v||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});const date=v=>v?v.split('-').reverse().join('/'):'—';const name=id=>data.members.find(m=>m.id===id)?.name||'Integrante removido';const sum=(arr,fn)=>arr.reduce((a,b)=>a+Number(fn(b)||0),0);const monthName=m=>{if(!m)return '—';return m.slice(5)+'/'+m.slice(0,4)};let page=new URLSearchParams(window.location?.search||"").get('open')==='notifications'?'notifications':'dashboard',query='',feeMonth=month(),feeStatus='',feeMember='',selectedMemberId=null,cashYear='',cashMonth='',cashSource='',cashType='',cashCategory='';
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));const money=v=>Number(v||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});const date=v=>v?v.split('-').reverse().join('/'):'—';const name=id=>data.members.find(m=>m.id===id)?.name||'Integrante removido';const sum=(arr,fn)=>arr.reduce((a,b)=>a+Number(fn(b)||0),0);const monthName=m=>{if(!m)return '—';return m.slice(5)+'/'+m.slice(0,4)};let page=new URLSearchParams(window.location?.search||"").get('open')==='notifications'?'notifications':'dashboard',query='',feeMonth=month(),feeStatus='',feeMember='',selectedMemberId=null,cashYear='',cashMonth='',cashSource='',cashType='',cashCategory='',reportYear=month().slice(0,4),reportMonth=month().slice(5),reportType='all';
 const allPages=[['PRINCIPAL',[['dashboard','▥','Visão geral'],['notifications','◉','Notificações'],['members','♙','Integrantes'],['fees','▤','Mensalidades'],['transactions','◈','Financeiro']]],['ATIVIDADES',[['trails','▲','Trilhas'],['meetings','▦','Reuniões'],['checkins','▧','Check-in'],['points','★','Pontuação e ranking'],['benefits','◇','Benefícios']]],['GRUPO',[['announcements','◉','Comunicados'],['birthdays','♧','Aniversariantes'],['reports','▣','Relatórios'],['settings','⚙','Configurações'],['users','♙','Administração de usuários'],['account','◉','Minha conta']]]];
 const allowed=role==='admin'?null:['dashboard','notifications','members','fees','trails','meetings','checkins','points','benefits','announcements','account'];
 const pages=allowed?allPages.map(([g,items])=>[g,items.filter(([id])=>allowed.includes(id))]).filter(x=>x[1].length):allPages;
@@ -677,7 +736,93 @@ async function payMeetingShare(id,memberId,paid){
 }
 function activityName(id){return [...data.trails,...data.meetings].find(x=>x.id===id)?.title||'Atividade removida'}
 function birthdays(){const a=data.members.filter(x=>x.birth).sort((a,b)=>a.birth.slice(5).localeCompare(b.birth.slice(5)));return head('Aniversariantes','Veja os aniversários cadastrados dos integrantes.')+'<div class="panel">'+(a.length?table(['Integrante','Aniversário'],a.map(m=>[esc(m.name),m.birth.slice(8)+'/'+m.birth.slice(5,7)])):empty('Nenhum aniversário cadastrado','Preencha a data de nascimento no cadastro dos integrantes.'))+'</div>'}
-function reports(){return head('Relatórios','Consulte os totais ou exporte os registros.',button('Imprimir / PDF','window.print()','secondary'))+'<div class="stats">'+metric('Integrantes',data.members.length,'♙','Total cadastrado')+metric('Mensalidades pagas',money(sum(data.fees.filter(f=>f.status==='Pago'),f=>f.amount)),'▤','Total registrado')+metric('Saldo',money(amountBalance()),'◈','Caixa do grupo')+'</div><div class="panel"><div class="panel-head"><h2>Resumo dos módulos</h2></div>'+table(['Módulo','Registros'],Object.keys(conf).map(k=>[conf[k][0],k==='points'?buildPointHistory(data).length:k==='transactions'?buildCashLedger(data).length:data[k].length]))+'<div class="toolbar section-gap">'+button('Exportar backup JSON','downloadBackup()')+button('Exportar CSV financeiro','downloadCSV()','secondary')+'</div></div>'}
+const reportTypes={all:'Relatório geral',finance:'Financeiro',fees:'Mensalidades e inadimplência',ranking:'Pontuação e ranking',activities:'Trilhas e reuniões'};
+function reportPeriod(){return reportYear+(reportYear&&reportMonth?'-'+reportMonth:'')}
+function reportPeriodLabel(){return reportYear?(reportMonth?monthName(reportPeriod()):'Ano '+reportYear):'Todo o histórico'}
+function setReportFilter(key,value){
+ if(role!=='admin'||page!=='reports')return;
+ if(key==='type'&&Object.hasOwn(reportTypes,value))reportType=value;
+ else if(key==='year'&&(value===''||/^\d{4}$/.test(value))){reportYear=value;if(!value)reportMonth=''}
+ else if(key==='month'&&(value===''||/^(0[1-9]|1[0-2])$/.test(value)))reportMonth=reportYear?value:'';
+ render();
+}
+function reportCurrentMonth(){if(role!=='admin'||page!=='reports')return;reportYear=month().slice(0,4);reportMonth=month().slice(5);render()}
+function printReport(){if(role==='admin'&&page==='reports')window.print()}
+function reports(){
+ if(role!=='admin')return '';
+ const years=[...new Set([today().slice(0,4),reportYear,...buildCashLedger(data).map(x=>String(x.date||'').slice(0,4)),...data.fees.map(x=>x.month.slice(0,4)),...data.trails.map(x=>x.date.slice(0,4)),...data.meetings.map(x=>x.date.slice(0,4)),...data.points.map(x=>x.date.slice(0,4))].filter(y=>/^\d{4}$/.test(y)))].sort().reverse();
+ const months=Array.from({length:12},(_,i)=>[String(i+1).padStart(2,'0'),new Intl.DateTimeFormat('pt-BR',{month:'long',timeZone:'UTC'}).format(new Date(Date.UTC(2020,i,1)))]);
+ const filter=(label,key,value,opts,disabled=false)=>'<div class="field"><label for="report-'+key+'">'+label+'</label><select id="report-'+key+'" onchange="setReportFilter(\''+key+'\',this.value)" '+(disabled?'disabled':'')+'>'+opts.map(([v,t])=>'<option value="'+esc(v)+'" '+(v===value?'selected':'')+'>'+esc(t)+'</option>').join('')+'</select></div>';
+ const report=buildManagementReport(data,reportPeriod(),today()),f=report.fees,c=report.cash;
+ const amount=v=>money(v/100),count=v=>Number(v||0).toLocaleString('pt-BR');
+ const block=(title,body,sub='')=>'<section class="panel report-section"><div class="panel-head"><h2>'+title+'</h2></div>'+(sub?'<p class="report-help">'+sub+'</p>':'')+body+'</section>';
+ const grids=items=>'<div class="report-kpis">'+items.map(([label,value,desc='',cls=''])=>'<div class="report-kpi"><span>'+label+'</span><strong class="'+cls+'">'+value+'</strong>'+(desc?'<small>'+desc+'</small>':'')+'</div>').join('')+'</div>';
+ const rows=(headers,records,message='Nenhum registro no período.')=>records.length?table(headers,records.map(r=>r.map(esc))):'<p class="report-empty">'+esc(message)+'</p>';
+ const show=key=>reportType==='all'||reportType===key;
+ const nActive=report.trails.filter(t=>t.status!=='Cancelada'),nRealized=report.trails.filter(t=>t.status==='Realizada');
+ const nMeetings=report.meetings.filter(t=>t.status==='Realizada');
+ const sumReport=(list,key)=>list.reduce((s,r)=>s+Number(r[key]||0),0);
+ let detail='';
+ if(reportType==='all')detail+=block('Resumo do grupo',grids([
+  ['Integrantes ativos',count(report.members.active),count(report.members.total)+' cadastrados atualmente'],
+  ['Mensalidades em atraso',amount(f.overdue),count(f.debts.length)+' integrante(s)','red'],
+  ['Saldo do caixa',amount(c.closing),'Fechamento do período',c.closing<0?'red':'green'],
+  ['Trilhas realizadas',count(nRealized.length),count(nActive.length)+' não canceladas'],
+  ['Reuniões realizadas',count(nMeetings.length),count(report.meetings.length)+' registradas']
+ ]));
+ if(show('finance')){
+  detail+=block('Financeiro',grids([
+   ['Saldo anterior',amount(c.previous),'Antes do período'],
+   ['Saldo inicial',amount(c.opening),'Registrado no período'],
+   ['Receitas',amount(c.income),'Recebimentos','green'],
+   ['Despesas',amount(c.expense),'Pagamentos','red'],
+   ['Saldo final',amount(c.closing),'Fechamento',c.closing<0?'red':'green']
+  ])+'<h3>Resumo por categoria</h3>'+rows(['Categoria','Receitas','Despesas'],c.categories.map(([label,v])=>[label,amount(v.income),amount(v.expense)]))+
+   '<h3>Extrato do caixa</h3>'+rows(['Data','Descrição','Origem','Tipo','Valor'],c.rows.map(r=>[date(r.date),r.title,cashSourceLabels[r.source]||r.source,r.type,amount(r.cents)]))+
+   (c.undated?'<p class="report-help">'+c.undated+' movimentação(ões) sem data no histórico; aparecem apenas em Todo o histórico.</p>':''),
+   'Regime de caixa: mensalidades entram no dia do pagamento. Inscrições pessoais e rateios de reunião não movimentam o caixa do grupo.');
+ }
+ if(show('fees')){
+  detail+=block('Mensalidades e inadimplência',grids([
+   ['Pagas',amount(f.paid),count(f.paidCount)+' mensalidade(s)','green'],
+   ['Pendentes',amount(f.pending),count(f.pendingCount)+' inclui atrasadas'],
+   ['Em atraso',amount(f.overdue),count(f.overdueCount)+' vencida(s)','red'],
+   ['Isentas',count(f.exemptCount),'Sem cobrança']
+  ])+'<h3>Integrantes com mensalidades em atraso</h3>'+
+  rows(['Integrante','Número','Referências','Desde','Em atraso'],f.debts.map(d=>[d.name,d.number||'—',d.months.map(monthName).join(', '),date(d.oldest),amount(d.cents)]),'Não há mensalidades vencidas neste período.')+
+  '<h3>Relação de mensalidades</h3>'+rows(['Integrante','Referência','Vencimento','Situação','Valor','Pago em'],f.rows.map(r=>[r.memberName,monthName(r.month),r.status==='Isento'?'—':date(r.due_date),r.reportStatus,amount(r.cents),date(cashPaymentDate(r.paid_at))]))+
+  (f.noDue?'<p class="report-help">'+f.noDue+' pendência(s) sem vencimento definido não são classificadas como atraso.</p>':''),
+  'A seleção é pela referência da mensalidade; situação atual consultada em '+date(report.day)+'. Não representa a situação histórica na data de fechamento.');
+ }
+ if(show('ranking')){
+  detail+=block('Pontuação e ranking',rows(['Posição','Integrante','Número','Presenças em trilhas','Só inscrições','Pontos'],report.ranking.map((r,i)=>['#'+(i+1),r.name,r.number||'—',count(r.trailPresent),count(r.trailRegistered),count(r.points)]))+
+   '<h3>Histórico de pontos</h3>'+rows(['Data','Integrante','Atividade / lançamento','Origem','Pontos'],report.history.map(h=>[date(h.date),name(h.memberId),h.title,h.reason,count(h.value)])),
+   '60 pontos por presença confirmada; 40 por inscrição sem presença, sem acumular. Trilhas canceladas não pontuam. Inclui pontos manuais e de reuniões realizadas quando configurados. Ordenação por pontuação e nome.');
+ }
+ if(show('activities')){
+  detail+=block('Trilhas',grids([
+   ['Realizadas',count(nRealized.length),'No período'],
+   ['Inscrições',count(sumReport(nActive,'registered')),'Não canceladas'],
+   ['Presenças',count(sumReport(nActive,'present')),'Confirmadas, não canceladas'],
+   ['Pago pelo grupo',amount(sumReport(report.trails,'paidByGroup')),'Inscrições registradas'],
+   ['Pago pelos integrantes',amount(sumReport(report.trails,'paidByMember')),'Fora do caixa geral']
+  ])+rows(['Data / trilha','Local','Situação','Inscritos','Presentes','Pago pelo grupo','Pago pelos integrantes'],report.trails.map(t=>[date(t.date)+' · '+t.title,t.location||'—',t.status,count(t.registered),count(t.present),amount(t.paidByGroup),amount(t.paidByMember)]))+
+  (sumReport(report.trails,'paidUndefined')?'<p class="report-help">Inscrições pagas sem responsável definido: '+amount(sumReport(report.trails,'paidUndefined'))+'.</p>':''),
+  'Valores por data da trilha. Pagamentos registrados permanecem no histórico mesmo em caso de cancelamento.');
+  detail+=block('Reuniões e rateios',grids([
+   ['Realizadas',count(nMeetings.length),'No período'],
+   ['Presenças',count(sumReport(nMeetings,'present')),'Reuniões realizadas'],
+   ['Acompanhantes',count(sumReport(nMeetings,'guests')),'Reuniões realizadas'],
+   ['Rateios recebidos',amount(sumReport(report.meetings,'paid')),'Separado do caixa','green'],
+   ['Rateios a receber',amount(sumReport(report.meetings,'pending')),'Separado do caixa','red']
+  ])+rows(['Data / reunião','Situação','Pessoas','Rateio','Recebido','A receber'],report.meetings.map(t=>[date(t.date)+' · '+t.title,t.status,count(t.people),t.split==='Definido'?amount(t.splitTotal):t.split,amount(t.paid),amount(t.pending)])),
+  'Rateio calculado por pessoa (integrante e acompanhantes). Valores ainda a definir não entram nos totais; recebimentos e pendências são separados do caixa.');
+ }
+ return '<div class="report-screen no-print">'+head('Relatórios','Selecione o período e exporte o relatório para a diretoria.',button('Imprimir / PDF','printReport()')+button('CSV financeiro','downloadCSV()','secondary')+button('Backup JSON','downloadBackup()','secondary'))+
+  '<div class="panel report-controls"><div class="report-filters">'+filter('Tipo de relatório','type',reportType,Object.entries(reportTypes))+filter('Ano','year',reportYear,[['','Todos os anos'],...years.map(y=>[y,y])])+filter('Mês','month',reportMonth,[['','Todos os meses'],...months],!reportYear)+'</div><div class="actions">'+button('Mês atual','reportCurrentMonth()','secondary sm')+'</div></div></div>'+
+  '<article class="report-document"><header class="report-brand"><img src="/logo-oficial.webp" alt="Logo oficial Os Preparados" width="76" height="76"><div><span>TRILHEIROS OS PREPARADOS</span><h2>'+esc(reportTypes[reportType])+'</h2><p>Período: '+esc(reportPeriodLabel())+' · Emitido em '+date(report.day)+' · Uso interno</p></div></header>'+detail+'<footer class="report-footer">Os Preparados System · Documento interno da diretoria · JV Systems</footer></article>';
+}
+
 function settings(){return head('Configurações','Personalize as regras conforme as decisões da diretoria.')+'<div class="panel"><div class="panel-head"><h2>Regras do grupo</h2></div><form onsubmit="saveSettings(event)"><div class="form-grid">'+field('Nome do grupo','name','text',data.settings.name,true,true)+field('Valor padrão da mensalidade (R$)','fee','number',data.settings.fee,false)+field('Dia de vencimento (1 a 31)','due_day','number',data.settings.due_day,false)+field('Pontos por reunião','meetingPoints','number',data.settings.meetingPoints,false)+'</div><p class="form-help">O vencimento vale para novos lançamentos; em meses mais curtos, usa o último dia. Campos sem valor ficam desativados. '+trailRuleText+' O crédito aparece ao salvar a confirmação, mesmo que a trilha ainda esteja agendada. Não há benefício automático por quantidade de trilhas.</p><button class="btn" type="submit">Salvar configurações</button></form></div><div class="notice">Dados sincronizados com o Supabase. Crie e gerencie contas de integrantes na administração de usuários. Check-in por QR Code ainda não implementado.</div>'}
 function render(){if(!active||!$('#content'))return;nav();updateNoticeBadge();$('#content').innerHTML=page==='dashboard'?dashboard():page==='notifications'?notificationsPage():page==='birthdays'?birthdays():page==='reports'?reports():page==='settings'?settings():page==='fees'?feesPage():page==='transactions'?cashPage():page==='users'?usersPage():page==='account'?accountPage():page==='members'&&selectedMemberId?memberSheet():section()}
 function field(label,k,type,v='',required=true,wide=false){return '<div class="field '+(wide?'wide':'')+'"><label for="f-'+k+'">'+label+'</label>'+(type==='textarea'?'<textarea id="f-'+k+'" name="'+k+'" '+(required?'required':'')+'>'+esc(v)+'</textarea>':'<input id="f-'+k+'" name="'+k+'" type="'+type+'" value="'+esc(v)+'" '+(required?'required':'')+(k==='rider_number'?' inputmode="numeric" pattern="[0-9]+"':'')+(type==='number'?(k==='due_day'?' min="1" max="31" step="1"':k==='freeAfter'?' min="1" step="1"':k==='amount'&&page==='transactions'?' min="0.01" step="0.01"':' min="0" step="0.01"'):'')+'/>')+'</div>'}
@@ -778,7 +923,7 @@ function dl(text,type,filename){const a=document.createElement('a'),u=URL.create
 function downloadBackup(){if(role==='member')return;dl(JSON.stringify(data,null,2),'application/json','os-preparados-backup.json')}
 function downloadCSV(){
  if(role!=='admin')return;
- const period=page==='transactions'?cashPeriod():'',s=summarizeCash(buildCashLedger(data),period);
+ const period=page==='transactions'?cashPeriod():page==='reports'?reportPeriod():'',s=summarizeCash(buildCashLedger(data),period);
  const q=v=>'"'+String(v??'').replace(/"/g,'""').replace(/^[\s]*[=+@-]/,"'$&")+'"';
  const value=c=>(c/100).toFixed(2).replace('.',',');
  const rows=[['Os Preparados - Fechamento',period||'Histórico total'],
@@ -807,7 +952,7 @@ async function loadData(){
 async function afterMutation(message){if($('#dialog')?.open)closeDialog();try{await loadData();toast(message)}catch(e){toast('Registro gravado, mas não foi possível recarregar. Atualize a página.');}}
 async function start(){try{await loadData()}catch(e){if(!active)return;$('#content').innerHTML='<div class="panel"><h2>Não foi possível carregar o sistema</h2><p class="sub">'+esc(errorMessage(e))+'</p><p class="sub">Confira a configuração do Supabase e se as migrações foram aplicadas. Não execute o SQL inicial em um banco existente.</p><button class="btn" onclick="window.location.reload()">Tentar novamente</button></div>';}}
 const opSearch=value=>{query=value;refreshTable()};
-const globals={go,openForm,openGenerate,pay,removeItem,closeDialog,saveSettings,downloadBackup,downloadCSV,opSearch,setFeeFilter,openMeetingCosts,payMeetingShare,updateMeetingPreview,openMemberSheet,updateTrailSelection,openTrailRegistrations,editTrailRegistrations,openCashOpening,setCashFilter,cashCurrentMonth,cashAllPeriods,printCash,refreshUsers,setUserFilter,openUserCreate,setUserAccess,resetUserPassword,copyUserPassword,openMyPassword,refreshNotifications,setNoticeFilter,markNotice,markAllNotices,openNotice,openNotificationTest,manageDevicePush};
+const globals={go,openForm,openGenerate,pay,removeItem,closeDialog,saveSettings,downloadBackup,downloadCSV,opSearch,setFeeFilter,openMeetingCosts,payMeetingShare,updateMeetingPreview,openMemberSheet,updateTrailSelection,openTrailRegistrations,editTrailRegistrations,openCashOpening,setCashFilter,cashCurrentMonth,cashAllPeriods,printCash,setReportFilter,reportCurrentMonth,printReport,refreshUsers,setUserFilter,openUserCreate,setUserAccess,resetUserPassword,copyUserPassword,openMyPassword,refreshNotifications,setNoticeFilter,markNotice,markAllNotices,openNotice,openNotificationTest,manageDevicePush};
 Object.assign(window,globals);
 const dialog=$('#dialog');
 const onDialogClosed=()=>{if(!dialog?.open){clearUserCredentials();const form=$('#form');if(form?.innerHTML.includes('current-password')){form.innerHTML='';form.onsubmit=null}}};

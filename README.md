@@ -227,3 +227,16 @@ O primeiro registro aparece na próxima execução das 8h. Não execute manualme
 ```sql
 select type,count(*) from public.daily_reminder_candidates((now() at time zone 'America/Sao_Paulo')::date) group by type;
 ```
+
+## Relatórios gerenciais (sem nova migração)
+
+Em **Relatórios**, disponível somente para administradores, selecione o tipo, ano e mês, ou Todo o histórico. A tela começa no mês corrente. Há relatório geral, financeiro, mensalidades/inadimplência, pontuação/ranking e trilhas/reuniões.
+
+- Financeiro: saldo anterior, saldo inicial, entradas, saídas, saldo final, categorias e extrato. Mensalidades recebidas são computadas pela data da baixa, não pelo mês de referência. Movimentos sem data estão somente no histórico total.
+- Mensalidades: valores pagos, pendentes, vencidos, quantidade de isentas, débitos agrupados por integrante e todas as referências selecionadas. A situação é a atual; o filtro não reconstrói o estado histórico em uma data passada. Pendências sem data de vencimento não são classificadas como atraso.
+- Pontuação: ranking pela mesma regra de confirmação das trilhas (60 presença ou 40 inscrição sem presença, sem acumular), pontos manuais e eventuais pontos configurados por reunião realizada. Usa a data das atividades/lançamentos; mantém integrantes com histórico, inclusive os inativos.
+- Trilhas e reuniões: inscrições, presenças, acompanhantes, inscrições pagas por cada responsável, e rateios pagos/pendentes. O rateio não integra o caixa; valores de inscrições na seção de atividades usam a data da trilha, enquanto o financeiro usa a data do movimento.
+- Imprimir / PDF abre a interface de impressão do navegador com a logo oficial, período e relatório selecionado. No computador, escolha **Salvar como PDF**. Os relatórios extensos podem ocupar várias páginas; filtros e navegação não são impressos.
+- CSV financeiro respeita ano e mês selecionados, independentemente do tipo de relatório exibido. Backup JSON continua disponível para exportar os registros completos autorizados.
+
+Esta atualização é somente de consulta e apresentação: não requer alteração no banco nem novas chaves. Mantenha as permissões RLS do Supabase e a migração 15 já configurada.

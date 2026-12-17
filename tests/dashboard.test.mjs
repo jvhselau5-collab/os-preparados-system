@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {initializeDashboard,calculateMeetingShares,calculateTrailPoints,buildPointHistory,buildCashLedger,summarizeCash,cashPaymentDate,buildNotifications} from '../src/dashboard.mjs';
+import {initializeDashboard,calculateMeetingShares,calculateTrailPoints,buildPointHistory,buildCashLedger,summarizeCash,cashPaymentDate,buildNotifications,buildManagementReport} from '../src/dashboard.mjs';
 const tick=()=>new Promise(r=>setTimeout(r,10));
 const member={id:'00000000-0000-4000-8000-000000000001',name:'Piloto teste',status:'Ativo',rider_number:'082',fee_exempt:true,birth:'1996-01-05',phone:'Telefone antigo oculto',notes:'Observação antiga oculta'};
 const otherMember={id:'00000000-0000-4000-8000-000000000002',name:'Outro integrante',status:'Ativo',rider_number:'07'};
@@ -718,4 +718,85 @@ test('Lembretes das 8h aparecem sem duplicar avisos locais e são renovados no d
  rows=buildNotifications({...fixture,fees:[{...fee,status:'Pago'}],activities:[{...meeting,status:'Cancelada'}]},profile,day);
  assert.deepEqual(rows.map(n=>n.key),['event:r3']);
  assert(!buildNotifications(fixture,profile,'2026-12-17').some(n=>n.reminder));
+});
+
+test('Relatório gerencial separa referência de mensalidade, caixa, rateios e valores de inscrições',()=>{
+ const day='2026-12-16',a=member.id,b=otherMember.id;
+ const fixture={
+  members:[{...member,fee_exempt:false},{...otherMember,fee_exempt:true}],
+  fees:[
+   {id:'nov',memberId:a,month:'2026-11',status:'Pago',amount:40,paid_at:'2026-12-03T15:00:00Z'},
+   {id:'dec',memberId:a,month:'2026-12',status:'Pendente',amount:40,due_date:'2026-12-10'},
+   {id:'dec-b',memberId:b,month:'2026-12',status:'Isento',amount:0},
+   {id:'jan',memberId:a,month:'2027-01',status:'Pendente',amount:40,due_date:'2027-01-10'}
+  ],
+  transactions:[
+   {id:'opening',date:'2026-11-01',type:'Receita',amount:100,is_opening_balance:true},
+   {id:'trail-expense',date:'2026-12-16',type:'Despesa',amount:30,trail_registration_id:'r1'},
+   {id:'misc',date:'2026-12-16',type:'Receita',amount:20}
+  ],
+  trails:[{id:'t1',title:'Trilha de dezembro',date:'2026-12-16',status:'Realizada',attendees:[a],registrations:[
+    {id:'r1',memberId:a,amount:30,payer:'Grupo',paid_at:'2026-12-16T16:00:00Z'},
+    {id:'r2',memberId:b,amount:80,payer:'Integrante',paid_at:'2026-12-16T16:00:00Z'}
+   ]},
+   {id:'t2',title:'Cancelada',date:'2026-12-15',status:'Cancelada',attendees:[a],registrations:[{memberId:a,amount:20}]},
+   {id:'old-t',title:'Novembro',date:'2026-11-15',status:'Realizada',attendees:[b],registrations:[]}
+  ],
+  meetings:[{id:'m1',title:'Reunião',date:'2026-12-16',status:'Realizada',split_enabled:true,split_total:90,attendees:[a,b],
+   attendanceRecords:[{memberId:a,guest_count:1,share_amount:60,share_paid_at:'2026-12-16T15:00:00Z'},{memberId:b,guest_count:0,share_amount:30}]},
+   {id:'draft',title:'Rascunho',date:'2026-12-20',status:'Agendada',split_enabled:true,split_total:0,attendees:[a],attendanceRecords:[{memberId:a,guest_count:0,share_amount:0}]}
+  ],
+  points:[{id:'manual',memberId:a,value:10,title:'Apoio',date:'2026-12-16'}],
+  settings:{meetingPoints:0}
+ };
+ const r=buildManagementReport(fixture,'2026-12',day);
+ assert.equal(r.cash.previous,10000);
+ assert.equal(r.cash.income,6000);
+ assert.equal(r.cash.expense,3000);
+ assert.equal(r.cash.closing,13000);
+ assert.equal(r.fees.paid,0);
+ assert.equal(r.fees.pending,4000);
+ assert.equal(r.fees.overdue,4000);
+ assert.equal(r.fees.exemptCount,1);
+ assert.equal(r.fees.debts[0].id,a);
+ assert.deepEqual(r.ranking.map(x=>[x.id,x.points]),[[a,70],[b,40]]);
+ assert.equal(r.trails.length,2);
+ assert.equal(r.trails[0].paidByGroup,3000);
+ assert.equal(r.trails[0].paidByMember,8000);
+ assert.equal(r.meetings.find(x=>x.id==='m1').people,3);
+ assert.equal(r.meetings.find(x=>x.id==='m1').paid,6000);
+ assert.equal(r.meetings.find(x=>x.id==='m1').pending,3000);
+ assert.equal(r.meetings.find(x=>x.id==='draft').split,'A definir');
+ assert.equal(buildManagementReport(fixture,'2026',day).ranking.find(x=>x.id===b).points,100);
+ assert.equal(buildManagementReport(fixture,'2027-01',day).fees.overdue,0);
+ assert.throws(()=>buildManagementReport(fixture,'2026-13',day),/Período inválido/);
+});
+
+test('Relatórios administrativos têm logo, seleção de período/tipo e impressão protegida',async()=>{
+ const {nodes,cleanup}=bootstrap('admin');await tick();
+ try{
+  window.go('reports');
+  assert.match(nodes['#content'].innerHTML,/Relatório geral/);
+  assert.match(nodes['#content'].innerHTML,/logo-oficial\.webp/);
+  assert.match(nodes['#content'].innerHTML,/Imprimir \/ PDF/);
+  window.setReportFilter('year','2020');
+  window.setReportFilter('month','01');
+  window.setReportFilter('type','activities');
+  assert.match(nodes['#content'].innerHTML,/01\/2020/);
+  assert.match(nodes['#content'].innerHTML,/Reunião de teste/);
+  assert.doesNotMatch(nodes['#content'].innerHTML,/<h2>Financeiro<\/h2>/);
+  window.setReportFilter('type','fees');
+  assert.match(nodes['#content'].innerHTML,/Mensalidades e inadimplência/);
+  assert.match(nodes['#content'].innerHTML,/Piloto teste/);
+  assert.doesNotMatch(nodes['#content'].innerHTML,/Reunião de teste/);
+  let printed=0;window.print=()=>printed++;window.printReport();assert.equal(printed,1);
+ }finally{cleanup()}
+ const memberUI=bootstrap('member');await tick();
+ try{
+  assert.doesNotMatch(memberUI.nodes['#nav'].innerHTML,/Relatórios/);
+  window.go('reports');
+  assert.doesNotMatch(memberUI.nodes['#content'].innerHTML,/report-document/);
+  window.print=()=>assert.fail('Integrante não pode imprimir relatório administrativo');
+  window.printReport();
+ }finally{memberUI.cleanup()}
 });
